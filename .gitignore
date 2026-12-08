@@ -6,3 +6,4 @@ data/raw/
 data/processed/
 results/checkpoints/
 .ipynb_checkpoints/
+.workbuddy/
