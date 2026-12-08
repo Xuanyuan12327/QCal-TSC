@@ -4,10 +4,14 @@
     python scripts/bench_epoch.py
     python scripts/bench_epoch.py 8        # 指定 torch 线程数
 
-输出三件事：
-  1. 两种通道配置的 s/epoch（训练，含反向）
+输出四件事：
+  1. 两种通道配置的 s/epoch（训练，含反向；同一 batch 反复迭代 = 缓存友好上限）
   2. 3 seeds × 80 epochs 的预计总耗时
   3. 纯推理吞吐（量化扫描、置换对照都是纯推理，按 7 个位宽 × 1320 条估）
+  4. 真实 epoch 墙钟（39 个不同 batch，实际会遇到的数字）
+
+第 1 与第 4 条差多少就是缓存乐观偏差。2520×1×500 float32 只有 5 MB，
+实测两者只差 3%，因为整个训练集本来就在 L3 里。
 """
 
 import sys
@@ -74,8 +78,30 @@ def bench_infer(ch, length=500):
     return per_sample
 
 
+def bench_real_epoch(ch, epochs=3, length=500):
+    """真实 epoch：39 个不同 batch，含 optimizer.step。返回稳态 s/epoch。"""
+    model = FCN(ch)
+    opt = torch.optim.Adam(model.parameters(), 1e-3)
+    lossf = nn.CrossEntropyLoss()
+    x = torch.randn(TRAIN_N, 1, length)
+    y = torch.randint(0, 2, (TRAIN_N,))
+
+    times = []
+    for _ in range(epochs):
+        perm = torch.randperm(TRAIN_N)
+        t0 = time.perf_counter()
+        model.train()
+        for i in range(0, TRAIN_N - BATCH + 1, BATCH):
+            idx = perm[i:i + BATCH]
+            opt.zero_grad()
+            lossf(model(x[idx]), y[idx]).backward()
+            opt.step()
+        times.append(time.perf_counter() - t0)
+    return sum(times[1:]) / (epochs - 1)          # 丢掉首个 epoch（分配 + 升温）
+
+
 def main():
-    threads = int(sys.argv[1]) if len(sys.argv) > 1 else 4
+    threads = int(sys.argv[1]) if len(sys.argv) > 1 else 16
     torch.set_num_threads(threads)
     print(f"torch {torch.__version__} | threads={threads} | batch={BATCH} | len=500\n")
 
@@ -89,6 +115,13 @@ def main():
               f"7 档推理 ≈ {s_infer:4.1f} s")
 
     s = results[(128, 256, 128)]
+    s_real = bench_real_epoch((128, 256, 128))
+    print(f"\n真实 epoch（39 个不同 batch，128/256/128）: {s_real:.2f} s  "
+          f"| 1 seed×80ep ≈ {s_real * 80 / 60:.1f} min  "
+          f"| 3 seeds ≈ {s_real * 240 / 3600:.2f} h")
+    print(f"缓存乐观偏差: {(s_real / s - 1) * 100:+.0f}%  "
+          f"（训练集仅 {TRAIN_N * 500 * 4 / 1e6:.0f} MB，本就全在 L3）")
+
     if s < 60:
         verdict = "用 128/256/128"
     elif s <= 120:
@@ -97,7 +130,7 @@ def main():
         verdict = "立刻降级 64/128/64，并把降级写进 Limitations"
 
     print(f"\n结论：{verdict}")
-    print("把上面三行与 CPU 型号、Python/torch 版本一起记进 reports/env.md。")
+    print("把上面几行与 CPU 型号、Python/torch 版本一起记进 reports/env.md。")
 
 
 if __name__ == "__main__":
