@@ -66,10 +66,10 @@ python -m pip freeze > requirements.txt   # 必须执行，否则「全新环境
 
 ## 运行
 
-按方案 §2 的阶段顺序推进。**阶段 0 算力预算已跑过（2026-12-08）**：6.1 s/epoch、3 seeds×80ep 共 25 分钟 → 用 128/256/128，不降级。要复测：
+按方案 §2 的阶段顺序推进。**阶段 0 已跑过（2026-12-08）**：6.1 s/epoch、10 seeds×200ep 共 3.4 h → 用 128/256/128，不降级。要复测：
 
 ```powershell
-python scripts/bench_epoch.py     # 输出两种配置的 秒/epoch、3 seeds 预计耗时、7 档推理耗时
+python scripts/bench_epoch.py     # 两种配置的 秒/epoch、真实 epoch、7 档推理耗时
 ```
 
 入口脚本 `scripts/run_all.py` 完成后在此补充完整运行命令。数据获取见方案第 7 步（优先 `aeon`，手工解压为兜底）。
