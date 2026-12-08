@@ -2,9 +2,9 @@
 
 时序分类模型权重量化后的预测校准研究（Quantization–Calibration for Time-Series Classification）。
 
-在 FordA（或 ECG5000）上固定 FCN-1D，做 per-channel 权重量化（8/6/5/4/3-bit，weight-only PTQ 模拟，不涉及真实部署），测两件事：**置信度还准不准**（NLL / ECE）与**模型还知不知道自己会做什么**（AURC / selective accuracy）。核心问题是这两个方向会不会相反——校准指标改善而可选择性退化。
+在 FordA（或备选 ElectricDevices）上固定 FCN-1D，做 per-channel 权重量化（8/6/5/4/3-bit，weight-only PTQ 模拟，不涉及真实部署），同时测两组指标：**幅度侧**（NLL / Brier / ECE，含去偏移 ECE）与**排序侧**（error-detection AUROC / relAURC / selective accuracy）。核心假设是这两侧会反向——量化让校准看起来更准，却损害模型挑出「自己会做的题」的能力；而 ECE 这类指标在结构上察觉不到这一变化。
 
-- 项目方案（目标、步骤、验收标准）：[`docs/项目方案.md`](docs/项目方案.md)（v2）
+- 项目方案（目标、步骤、验收标准）：[`docs/项目方案.md`](docs/项目方案.md)（v3）
 - 修订日志：[`docs/修订日志.md`](docs/修订日志.md)
 - 项目评审（不足与改进依据）：[`docs/项目评审-2026-12-08.md`](docs/项目评审-2026-12-08.md)
 
