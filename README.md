@@ -1,12 +1,25 @@
 # QCal-TSC
 
-时序分类模型权重量化后的预测校准研究（Quantization–Calibration for Time-Series Classification）。
+时序分类模型权重量化后，**置信度的可用边界**在哪（Quantization–Calibration for Time-Series Classification）。
 
-在 FordA（或备选 ElectricDevices）上固定 FCN-1D，做 per-channel 权重量化（8/6/5/4/3-bit，weight-only PTQ 模拟，不涉及真实部署），同时测两组指标：**幅度侧**（NLL / Brier / ECE，含去偏移 ECE）与**排序侧**（error-detection AUROC / relAURC / selective accuracy）。核心假设是这两侧会反向——量化让校准看起来更准，却损害模型挑出「自己会做的题」的能力；而 ECE 这类指标在结构上察觉不到这一变化。
+在 FordA（备选 ElectricDevices）上固定 FCN-1D，做 per-channel 权重量化（8/6/5/4/3-bit，weight-only PTQ 模拟，不涉及真实部署）。测两件事：模型**报出的概率**还准不准（ECE，含去偏版本），以及模型**挑自己会做的题的能力**还在不在（error-detection AUROC / relAURC）。主问题不是「量化有没有影响」，而是**这两类用途各自从哪一位宽开始失效、差几位宽**——这个量必然有定义，不会因为效应太小而作废。最后给出一条最省比特的混合精度处方。
 
-- 项目方案（目标、步骤、验收标准）：[`docs/项目方案.md`](docs/项目方案.md)（v3）
+- 一页简介（导师 3 分钟版）：[`docs/项目简介.md`](docs/项目简介.md)
+- 项目方案（目标、步骤、验收标准）：[`docs/项目方案.md`](docs/项目方案.md)（v4）
 - 修订日志：[`docs/修订日志.md`](docs/修订日志.md)
 - 项目评审（不足与改进依据）：[`docs/项目评审-2026-12-08.md`](docs/项目评审-2026-12-08.md)
+
+## 学习契约完成状态
+
+本项目实现使用 AI 辅助。方案 §8 立了一份可验收的契约——**代码可以交给 AI，判据和数字审核不能**。下面是必须亲手完成的门槛，做完才允许勾：
+
+- [ ] 10 个测试向量先用纸笔算过，再与代码对（`docs/手算稿.pdf`）
+- [ ] ECE 函数自己从零写一遍，再与 AI 版对拍（差异 <1e-6）
+- [ ] 每位宽关键数字做人工合理性检查（Acc ≈91%？ECE 在 0–20%？8-bit 几乎不动？）
+- [ ] 每个异常先自己写假设，再问 AI（`results/anomalies.md`）
+- [ ] 能脱稿回答三个问题：为什么用边界而不是是否显著；`Δb=0` 时结论怎么改；CI 宽到什么程度就不能下结论
+
+**这五条比代码质量更能决定这个项目对执行者的价值。** 全部由 AI 完成的项目，代码全绿也没有证明力。
 
 ## 目录结构
 
@@ -17,12 +30,12 @@ QCal-TSC/
 │  ├─ raw/         # 原始数据（不进 Git）
 │  ├─ splits/      # 冻结的划分索引
 │  └─ processed/   # 归一化参数（不进 Git）
-├─ docs/           # 项目方案、修订日志
-├─ notebooks/      # toy 练习、最小演示
+├─ docs/           # 方案、修订日志、简介、评审
+├─ notebooks/      # toy 练习、临时脚本
 ├─ papers/         # 论文和阅读笔记
-├─ reports/        # 实验报告、图表、一页摘要
+├─ reports/        # 报告、图表、env.md
 ├─ results/        # CSV、日志、logits、checkpoints
-├─ scripts/        # run_all.py 等入口
+├─ scripts/        # run_all.py、bench_epoch.py、prepare_data.py
 ├─ src/            # 正式代码
 ├─ tests/          # 单元测试
 ├─ requirements.txt
@@ -31,13 +44,14 @@ QCal-TSC/
 
 ## 环境
 
-Python 3.11 / 3.12，CPU 版 PyTorch，PowerShell 7。
+Python 3.11 / 3.12（**不要用 3.13**，torch 轮子兼容性不稳），CPU 版 PyTorch，PowerShell 7。
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
 python -m pip install -r requirements.txt
+python -m pip freeze > requirements.txt   # 必须执行，否则「全新环境跑通」无法验收
 ```
 
 ## 运行
@@ -48,4 +62,4 @@ python -m pip install -r requirements.txt
 python scripts/bench_epoch.py     # 输出 秒/epoch 与 3 seeds 预计耗时，决定是否降到 64/128/64
 ```
 
-入口脚本 `scripts/run_all.py` 完成后在此补充完整运行命令。数据获取方式见方案第 7 步（优先 `aeon`，手工解压为兜底）。
+入口脚本 `scripts/run_all.py` 完成后在此补充完整运行命令。数据获取见方案第 7 步（优先 `aeon`，手工解压为兜底）。
