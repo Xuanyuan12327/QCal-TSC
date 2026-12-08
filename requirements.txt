@@ -1,0 +1,10 @@
+# 安装后用 python -m pip freeze > requirements.txt 锁定版本
+torch
+numpy
+pandas
+scipy
+scikit-learn
+matplotlib
+pyyaml
+pytest
+tqdm
