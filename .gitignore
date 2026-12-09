@@ -8,3 +8,7 @@ results/checkpoints/
 results/logits/
 .ipynb_checkpoints/
 .workbuddy/
+
+# 模型文件不入库（体积大、可重新生成）；保留 int8_report.json
+results/onnx/*.onnx
+results/onnx/*.onnx.data
