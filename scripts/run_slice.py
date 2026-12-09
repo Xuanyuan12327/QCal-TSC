@@ -30,6 +30,7 @@ from metrics import (confidence_gap, ece, fit_debias_intercepts,  # noqa: E402
 from model import FCN, fold_bn                                  # noqa: E402
 from quant import quantize_per_channel_torch                    # noqa: E402
 from train import _logits_of, _softmax, train_one               # noqa: E402
+from validity import assess_width                               # noqa: E402
 
 WIDTHS = [32, 8, 6, 5, 4, 3, 2]          # 32 = FP32 基线
 OUT = ROOT / "results" / "slice"
@@ -48,55 +49,14 @@ def quantize_model(model: torch.nn.Module, bits: int) -> torch.nn.Module:
     return m
 
 
-def degradation(conf: np.ndarray, pred: np.ndarray, conf_ref: np.ndarray,
-                y: np.ndarray, n_class: int = 2, gain: float = 1.0) -> dict:
-    """退化判据：三个互补信号，任一命中即判退化。
-
-    **为什么必须有 acc 信号（实测定标后补的）**：原判据只看「中位 max-prob 掉 >10pp」
-    与「单类预测 >90%」。单 seed 实测发现 3-bit 的 acc 从 92% 掉到 67.6%、
-    ECE 从 1.37% 涨到 26.2%，但中位 max-prob 反而**上升** 1.2pp、单类占比只有 83.9%
-    ——两个信号都不触发。塌陷有两种形态：置信度塌向 0.5（2-bit，单类 100%），
-    和**置信度不降反升的过度自信乱判**（3-bit）。只看前者会漏掉后者。
-
-    三个信号分别对应：
-      acc 接近多数类基线 -> 分类能力丧失（跨数据集通用，用相对基线而非绝对阈值）
-      单类占比 >90%     -> 输出塌成常数
-      中位 max-prob 掉 >10pp -> 置信度塌向随机（单向，不取绝对值：置信度上升不是退化）
-      selective_gain < 0 -> 置信度与正确性反相关，拒识能力反转
-
-    第四条是双数据集实测后补的：ElectricDevices 的 2-bit 在 acc 仍有 37.5%
-    （多数类基线 25.4%，比值 1.48x）、单类占比 84.5%、中位 prob 还上升 1.0pp 的情形下，
-    前三条**全不触发**，但它的 selective_gain 是 **-7.22pp**——模型自己挑出的 top-80%
-    比不挑还差，置信度已经与正确性反相关。这种「指标算得出来但语义已反转」的状态，
-    只有 gain 能指认。同一档在 FordA 上是 +3.24pp（还有一点挑题能力），两者不可混为一谈。
-    """
-    med_drop = (np.median(conf_ref) - np.median(conf)) * 100
-    cls_share = float(np.bincount(pred, minlength=n_class).max() / len(pred))
-    acc = float((pred == y).mean())
-    majority = float(np.bincount(y, minlength=n_class).max() / len(y))
-    acc_ratio = acc / max(majority, 1e-9)
-
-    reasons = []
-    if acc_ratio <= 1.10:
-        reasons.append("acc≈基线")
-    if cls_share > 0.90:
-        reasons.append("单类塌陷")
-    if med_drop > 10:
-        reasons.append("置信度塌向随机")
-    if gain < 0:
-        reasons.append("gain<0")
-    return {"median_prob_drop_pp": float(med_drop),
-            "dominant_class_share": cls_share,
-            "acc": acc, "majority_baseline": majority, "acc_over_baseline": acc_ratio,
-            "degenerate": bool(reasons), "deg_reason": "+".join(reasons)}
-
-
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dataset", default="forda", choices=["forda", "electricdevices"])
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--epochs", type=int, default=200)
     ap.add_argument("--c", type=float, default=0.80)
+    ap.add_argument("--split", default="val", choices=["val", "cal", "test"],
+                    help="默认只读 validation；test 需显式指定并写访问日志")
     ap.add_argument("--force", action="store_true", help="忽略已有 checkpoint 重新训练")
     a = ap.parse_args()
 
@@ -104,8 +64,11 @@ def main() -> None:
     OUT = ROOT / "results" / f"slice_{a.dataset}"
     OUT.mkdir(parents=True, exist_ok=True)
     print("=" * 70)
-    print(f"垂直切片 | {a.dataset} | seed={a.seed} | c={a.c} | max_epochs={a.epochs}")
+    print(f"垂直切片 | {a.dataset} | seed={a.seed} | c={a.c} | split={a.split} "
+          f"| max_epochs={a.epochs}")
     print("=" * 70)
+    if a.split == "test":
+        print("  !! 正在读 TEST —— 本次访问将写入 results/test_access_log.md")
 
     print("\n[1/5] 数据")
     d = load_dataset(a.dataset)
@@ -126,12 +89,12 @@ def main() -> None:
     print("\n[3/5] BN 折叠")
     folded = fold_bn(model)
     with torch.no_grad():
-        a1 = model(torch.from_numpy(d["xte"][:32]))
-        a2 = folded(torch.from_numpy(d["xte"][:32]))
+        a1 = model(torch.from_numpy(d["xval"][:32]))
+        a2 = folded(torch.from_numpy(d["xval"][:32]))
     print(f"    折叠前后 max|Δlogit|={(a1-a2).abs().max().item():.2e}")
 
     print("\n[3.5/5] T 保序检查（拟合 T，看 max_k p_k 的序变不变）")
-    tc = t_order_check(folded, d, K, a.c)
+    tc = t_order_check(folded, d, K, a.c, split=a.split)
     print(f"    T = {tc['T']:.3f}   NLL {tc['nll_raw']:.4f} -> {tc['nll_T']:.4f}")
     print(f"    argmax 一致率 {tc['argmax_same']*100:.1f}%   "
           f"top-{a.c:.0%} 集合换手率 {tc['topc_swap']*100:.2f}%   "
@@ -142,11 +105,11 @@ def main() -> None:
           f"{'保序' if K == 2 else '可能改写'}")
 
     print("\n[4/5] 逐位宽推理")
-    yte = d["yte"]
+    xs, yte = d[f"x{a.split}"], d[f"y{a.split}"]
     logits, rows = {}, []
     for b in WIDTHS:
         qm = quantize_model(folded, b)
-        logits[b] = _logits_of(qm, d["xte"])
+        logits[b] = _logits_of(qm, xs)
         p = _softmax(logits[b])
         conf, pred = top_label_conf(p)
         correct = (pred == yte).astype(np.float64)
@@ -157,17 +120,21 @@ def main() -> None:
             "conf": conf, "correct": correct, "pred": pred})
 
     conf_fix = rows[0]["conf"]                    # FP32 的排序，对所有位宽是同一批
-    print(f"    {'bit':>4} {'acc':>7} {'ECE':>7} {'DCal':>7} {'DRank':>7} {'gain':>7} {'acc/基线':>8} {'退化':>4}")
+    corr_fix = rows[0]["correct"] > 0.5
+    print(f"    {'bit':>4} {'acc':>7} {'ECE':>7} {'DCal':>7} {'DRank':>7} {'gain':>7} "
+          f"{'ΔAcc':>7} {'J误':>5} {'校准':>4} {'排序':>4}  理由")
     for r in rows:
         rr = risk_own_risk_fixed(r["conf"], conf_fix, r["correct"], a.c)
         r.update(rr)                     # gain_own 必须在判退化之前就位
-        dg = degradation(r["conf"], r["pred"], conf_fix, yte, K, r["gain_own"])
-        r.update(dg)
+        aw = assess_width(r["correct"] > 0.5, r["pred"], r["conf"], corr_fix,
+                          conf_fix, yte, K, r["gain_own"])
+        r.update(aw)
         r["dcal"] = (r["ece"] - rows[0]["ece"]) * 100
-        flag = dg["deg_reason"] if dg["degenerate"] else ""
         print(f"    {r['bits']:>4} {r['acc']*100:6.2f}% {r['ece']*100:6.2f}% "
               f"{r['dcal']:+6.2f} {r['drank']*100:+6.2f} {r['gain_own']*100:+6.2f} "
-              f"{r['acc_over_baseline']:7.2f}x {flag}")
+              f"{r['d_acc']*100:+6.2f} {r['err_jaccard']:5.2f} "
+              f"{'ok' if r['cal_ok'] else '删失':>4} {'ok' if r['rank_ok'] else '删失':>4}"
+              f"  {r['deg_reason'] or r['censor_reason']}")
 
     print("\n[5/5] 出图")
     _plot(rows, OUT, a.c, title=f"{a.dataset} seed {a.seed}")
@@ -176,8 +143,14 @@ def main() -> None:
     table = [{k: v for k, v in r.items() if not isinstance(v, np.ndarray)} for r in rows]
     (OUT / "slice_table.json").write_text(
         json.dumps({"dataset": a.dataset, "seed": a.seed, "c": a.c, "k_class": K,
+                    "split": a.split, "n_eval": int(len(yte)),
+                    "testable": {"cal": [r["bits"] for r in rows if r["cal_ok"]],
+                                 "rank": [r["bits"] for r in rows if r["rank_ok"]]},
                     "t_order": tc, "rows": table}, ensure_ascii=False, indent=2),
         encoding="utf-8")
+    if a.split == "test":
+        log_test_access(a.dataset, a.seed, a.c, len(yte),
+                        [r["bits"] for r in rows if r["rank_ok"]])
     np.savez_compressed(OUT / "slice_logits.npz",
                         **{f"logits_{b}": logits[b] for b in WIDTHS}, y=yte)
     print(f"\n    表 -> {OUT/'slice_table.json'}")
@@ -185,7 +158,21 @@ def main() -> None:
     print(f"    logits -> {OUT/'slice_logits.npz'}")
 
 
-def t_order_check(model, d: dict, k: int, c: float) -> dict:
+def log_test_access(dataset: str, seed: int, c: float, n: int, rank_ok: list) -> None:
+    """每次读 TEST 必须留痕（方案 §3.3）。"""
+    from datetime import datetime
+    p = ROOT / "results" / "test_access_log.md"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    head = ("| 时间 | 数据集 | seed | c | N | 排序侧可测位宽 | 目的 | 是否已看指标 |\n"
+            "|---|---|---|---|---|---|---|---|\n")
+    if not p.exists():
+        p.write_text("# TEST 访问日志\n\n" + head, encoding="utf-8")
+    ts = datetime.now().strftime("%Y-%m-%d %H:%M")
+    with p.open("a", encoding="utf-8") as f:
+        f.write(f"| {ts} | {dataset} | {seed} | {c} | {n} | {rank_ok} | run_slice 全链路 | 是 |\n")
+
+
+def t_order_check(model, d: dict, k: int, c: float, split: str = "val") -> dict:
     """温度缩放保不保 `max_k p_k` 的序？
 
     理论：二分类下 `max p = σ(|z1−z0|/T)`，T 单调，序不变。
@@ -199,7 +186,7 @@ def t_order_check(model, d: dict, k: int, c: float) -> dict:
     from scipy.optimize import minimize_scalar
 
     z_cal = _logits_of(model, d["xcal"])
-    z_te = _logits_of(model, d["xte"])
+    z_te = _logits_of(model, d[f"x{split}"])
 
     def f(T: float) -> float:
         return nll(_softmax(z_cal / T), d["ycal"])
@@ -220,7 +207,7 @@ def t_order_check(model, d: dict, k: int, c: float) -> dict:
     rho = float(spearmanr(conf_raw, conf_t).statistic)
 
     return {"T": T, "argmax_same": argmax_same, "topc_swap": swap, "spearman": rho,
-            "nll_raw": nll(p_raw, d["yte"]), "nll_T": nll(p_t, d["yte"])}
+            f"nll_raw": nll(p_raw, d[f'y{split}']), "nll_T": nll(p_t, d[f'y{split}'])}
 
 
 def _plot(rows: list[dict], out: Path, c: float, title: str = "") -> None:
