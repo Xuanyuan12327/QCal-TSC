@@ -1,6 +1,16 @@
 {
+  "dataset": "forda",
   "seed": 0,
   "c": 0.8,
+  "k_class": 2,
+  "t_order": {
+    "T": 1.2167045784145163,
+    "argmax_same": 1.0,
+    "topc_swap": 0.0,
+    "spearman": 0.9999995526020873,
+    "nll_raw": 0.1961023062467575,
+    "nll_T": 0.20033936202526093
+  },
   "rows": [
     {
       "bits": 32,
@@ -22,6 +32,7 @@
       "majority_baseline": 0.5159090909090909,
       "acc_over_baseline": 1.788546255506608,
       "degenerate": false,
+      "deg_reason": "",
       "dcal": 0.0
     },
     {
@@ -44,6 +55,7 @@
       "majority_baseline": 0.5159090909090909,
       "acc_over_baseline": 1.787077826725404,
       "degenerate": false,
+      "deg_reason": "",
       "dcal": 0.2826823610247988
     },
     {
@@ -66,6 +78,7 @@
       "majority_baseline": 0.5159090909090909,
       "acc_over_baseline": 1.7841409691629957,
       "degenerate": false,
+      "deg_reason": "",
       "dcal": -0.18475113493023454
     },
     {
@@ -88,6 +101,7 @@
       "majority_baseline": 0.5159090909090909,
       "acc_over_baseline": 1.76064610866373,
       "degenerate": false,
+      "deg_reason": "",
       "dcal": 0.3368264256101662
     },
     {
@@ -110,6 +124,7 @@
       "majority_baseline": 0.5159090909090909,
       "acc_over_baseline": 1.7444933920704848,
       "degenerate": false,
+      "deg_reason": "",
       "dcal": 0.5115146347970669
     },
     {
@@ -132,6 +147,7 @@
       "majority_baseline": 0.5159090909090909,
       "acc_over_baseline": 1.3098384728340677,
       "degenerate": false,
+      "deg_reason": "",
       "dcal": 24.832810777606383
     },
     {
@@ -154,6 +170,7 @@
       "majority_baseline": 0.5159090909090909,
       "acc_over_baseline": 1.0,
       "degenerate": true,
+      "deg_reason": "acc≈基线+单类塌陷",
       "dcal": 47.03549977504846
     }
   ]

@@ -24,7 +24,7 @@ import torch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from data import load_forda                                    # noqa: E402
+from data import load_dataset                                   # noqa: E402
 from metrics import (confidence_gap, ece, fit_debias_intercepts,  # noqa: E402
                      apply_debias, nll, risk_own_risk_fixed, top_label_conf)
 from model import FCN, fold_bn                                  # noqa: E402
@@ -49,7 +49,7 @@ def quantize_model(model: torch.nn.Module, bits: int) -> torch.nn.Module:
 
 
 def degradation(conf: np.ndarray, pred: np.ndarray, conf_ref: np.ndarray,
-                y: np.ndarray) -> dict:
+                y: np.ndarray, n_class: int = 2, gain: float = 1.0) -> dict:
     """退化判据：三个互补信号，任一命中即判退化。
 
     **为什么必须有 acc 信号（实测定标后补的）**：原判据只看「中位 max-prob 掉 >10pp」
@@ -62,42 +62,61 @@ def degradation(conf: np.ndarray, pred: np.ndarray, conf_ref: np.ndarray,
       acc 接近多数类基线 -> 分类能力丧失（跨数据集通用，用相对基线而非绝对阈值）
       单类占比 >90%     -> 输出塌成常数
       中位 max-prob 掉 >10pp -> 置信度塌向随机（单向，不取绝对值：置信度上升不是退化）
+      selective_gain < 0 -> 置信度与正确性反相关，拒识能力反转
+
+    第四条是双数据集实测后补的：ElectricDevices 的 2-bit 在 acc 仍有 37.5%
+    （多数类基线 25.4%，比值 1.48x）、单类占比 84.5%、中位 prob 还上升 1.0pp 的情形下，
+    前三条**全不触发**，但它的 selective_gain 是 **-7.22pp**——模型自己挑出的 top-80%
+    比不挑还差，置信度已经与正确性反相关。这种「指标算得出来但语义已反转」的状态，
+    只有 gain 能指认。同一档在 FordA 上是 +3.24pp（还有一点挑题能力），两者不可混为一谈。
     """
     med_drop = (np.median(conf_ref) - np.median(conf)) * 100
-    cls_share = float(np.bincount(pred, minlength=2).max() / len(pred))
+    cls_share = float(np.bincount(pred, minlength=n_class).max() / len(pred))
     acc = float((pred == y).mean())
-    majority = float(np.bincount(y, minlength=2).max() / len(y))
+    majority = float(np.bincount(y, minlength=n_class).max() / len(y))
     acc_ratio = acc / max(majority, 1e-9)
 
-    deg = bool(acc_ratio <= 1.10 or cls_share > 0.90 or med_drop > 10)
+    reasons = []
+    if acc_ratio <= 1.10:
+        reasons.append("acc≈基线")
+    if cls_share > 0.90:
+        reasons.append("单类塌陷")
+    if med_drop > 10:
+        reasons.append("置信度塌向随机")
+    if gain < 0:
+        reasons.append("gain<0")
     return {"median_prob_drop_pp": float(med_drop),
             "dominant_class_share": cls_share,
             "acc": acc, "majority_baseline": majority, "acc_over_baseline": acc_ratio,
-            "degenerate": deg}
+            "degenerate": bool(reasons), "deg_reason": "+".join(reasons)}
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
+    ap.add_argument("--dataset", default="forda", choices=["forda", "electricdevices"])
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--epochs", type=int, default=200)
     ap.add_argument("--c", type=float, default=0.80)
     ap.add_argument("--force", action="store_true", help="忽略已有 checkpoint 重新训练")
     a = ap.parse_args()
 
+    global OUT
+    OUT = ROOT / "results" / f"slice_{a.dataset}"
     OUT.mkdir(parents=True, exist_ok=True)
     print("=" * 70)
-    print(f"垂直切片 | seed={a.seed} | c={a.c} | max_epochs={a.epochs}")
+    print(f"垂直切片 | {a.dataset} | seed={a.seed} | c={a.c} | max_epochs={a.epochs}")
     print("=" * 70)
 
     print("\n[1/5] 数据")
-    d = load_forda()
+    d = load_dataset(a.dataset)
+    K = d["n_class"]
 
     print("\n[2/5] 训练")
-    ck = ROOT / "results" / "checkpoints" / f"forda_s{a.seed}.pt"
+    ck = ROOT / "results" / "checkpoints" / f"{a.dataset}_s{a.seed}.pt"
     if ck.exists() and not a.force:
         print(f"    复用 {ck.name}")
         blob = torch.load(ck, weights_only=False)
-        model = FCN(); model.load_state_dict(blob["state_dict"]); model.eval()
+        model = FCN(n_class=K); model.load_state_dict(blob["state_dict"]); model.eval()
         hist = blob.get("hist", {}) | {"reused": True}
     else:
         model, hist = train_one(d, seed=a.seed, cfg={"max_epochs": a.epochs})
@@ -111,6 +130,17 @@ def main() -> None:
         a2 = folded(torch.from_numpy(d["xte"][:32]))
     print(f"    折叠前后 max|Δlogit|={(a1-a2).abs().max().item():.2e}")
 
+    print("\n[3.5/5] T 保序检查（拟合 T，看 max_k p_k 的序变不变）")
+    tc = t_order_check(folded, d, K, a.c)
+    print(f"    T = {tc['T']:.3f}   NLL {tc['nll_raw']:.4f} -> {tc['nll_T']:.4f}")
+    print(f"    argmax 一致率 {tc['argmax_same']*100:.1f}%   "
+          f"top-{a.c:.0%} 集合换手率 {tc['topc_swap']*100:.2f}%   "
+          f"Spearman {tc['spearman']:.5f}")
+    verdict = ("严格保序（换手 0）" if tc["topc_swap"] == 0
+               else "序被改写（换手 > 0）")
+    print(f"    -> {verdict}；K={K} 时理论预期 "
+          f"{'保序' if K == 2 else '可能改写'}")
+
     print("\n[4/5] 逐位宽推理")
     yte = d["yte"]
     logits, rows = {}, []
@@ -121,7 +151,7 @@ def main() -> None:
         conf, pred = top_label_conf(p)
         correct = (pred == yte).astype(np.float64)
         rows.append({"bits": b, **{"nll": nll(p, yte), "brier": float(
-            ((p - np.eye(2)[yte]) ** 2).sum(1).mean())},
+            ((p - np.eye(K)[yte]) ** 2).sum(1).mean())},
             "ece": ece(conf, correct), "acc": float(correct.mean()),
             "gap": confidence_gap(conf, correct),
             "conf": conf, "correct": correct, "pred": pred})
@@ -130,21 +160,23 @@ def main() -> None:
     print(f"    {'bit':>4} {'acc':>7} {'ECE':>7} {'DCal':>7} {'DRank':>7} {'gain':>7} {'acc/基线':>8} {'退化':>4}")
     for r in rows:
         rr = risk_own_risk_fixed(r["conf"], conf_fix, r["correct"], a.c)
-        dg = degradation(r["conf"], r["pred"], conf_fix, yte)
-        r.update(rr); r.update(dg)
+        r.update(rr)                     # gain_own 必须在判退化之前就位
+        dg = degradation(r["conf"], r["pred"], conf_fix, yte, K, r["gain_own"])
+        r.update(dg)
         r["dcal"] = (r["ece"] - rows[0]["ece"]) * 100
-        flag = "YES" if dg["degenerate"] else ""
+        flag = dg["deg_reason"] if dg["degenerate"] else ""
         print(f"    {r['bits']:>4} {r['acc']*100:6.2f}% {r['ece']*100:6.2f}% "
               f"{r['dcal']:+6.2f} {r['drank']*100:+6.2f} {r['gain_own']*100:+6.2f} "
-              f"{r['acc_over_baseline']:7.2f}x {flag:>4}")
+              f"{r['acc_over_baseline']:7.2f}x {flag}")
 
     print("\n[5/5] 出图")
-    _plot(rows, OUT, a.c)
+    _plot(rows, OUT, a.c, title=f"{a.dataset} seed {a.seed}")
 
     # 落盘：只存标量，向量另存 npz
     table = [{k: v for k, v in r.items() if not isinstance(v, np.ndarray)} for r in rows]
     (OUT / "slice_table.json").write_text(
-        json.dumps({"seed": a.seed, "c": a.c, "rows": table}, ensure_ascii=False, indent=2),
+        json.dumps({"dataset": a.dataset, "seed": a.seed, "c": a.c, "k_class": K,
+                    "t_order": tc, "rows": table}, ensure_ascii=False, indent=2),
         encoding="utf-8")
     np.savez_compressed(OUT / "slice_logits.npz",
                         **{f"logits_{b}": logits[b] for b in WIDTHS}, y=yte)
@@ -153,7 +185,45 @@ def main() -> None:
     print(f"    logits -> {OUT/'slice_logits.npz'}")
 
 
-def _plot(rows: list[dict], out: Path, c: float) -> None:
+def t_order_check(model, d: dict, k: int, c: float) -> dict:
+    """温度缩放保不保 `max_k p_k` 的序？
+
+    理论：二分类下 `max p = σ(|z1−z0|/T)`，T 单调，序不变。
+          `K≥3` 下 `max p` 取决于 `z_max − logsumexp(z)`，各候选的 logsumexp
+          缩减速度不同，序可以反转（反例见方案 §1.3）。
+
+    这里把它变成数字：拟合 T，比较 raw 与 T 之后 top-`c·N` 集合的换手率。
+    FordA 应恰为 0，ElectricDevices 应大于 0。若两者都是 0，说明采样点没落进
+    反例区间——那也是信息，不能当成「理论错了」。
+    """
+    from scipy.optimize import minimize_scalar
+
+    z_cal = _logits_of(model, d["xcal"])
+    z_te = _logits_of(model, d["xte"])
+
+    def f(T: float) -> float:
+        return nll(_softmax(z_cal / T), d["ycal"])
+
+    T = float(minimize_scalar(f, bounds=(0.05, 20.0), method="bounded").x)
+
+    p_raw, p_t = _softmax(z_te), _softmax(z_te / T)
+    conf_raw, conf_t = p_raw.max(1), p_t.max(1)
+    argmax_same = float((p_raw.argmax(1) == p_t.argmax(1)).mean())
+
+    kk = int(np.ceil(c * len(conf_raw)))
+    from metrics import topk_mask
+    m_raw, m_t = topk_mask(conf_raw, kk), topk_mask(conf_t, kk)
+    swap = 1.0 - float((m_raw & m_t).sum()) / kk
+
+    # 逐样本的 conf 序是否被改写（换个角度看同一个现象）
+    from scipy.stats import spearmanr
+    rho = float(spearmanr(conf_raw, conf_t).statistic)
+
+    return {"T": T, "argmax_same": argmax_same, "topc_swap": swap, "spearman": rho,
+            "nll_raw": nll(p_raw, d["yte"]), "nll_T": nll(p_t, d["yte"])}
+
+
+def _plot(rows: list[dict], out: Path, c: float, title: str = "") -> None:
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -203,7 +273,7 @@ def _plot(rows: list[dict], out: Path, c: float) -> None:
     lines = ax.get_lines() + ax2.get_lines()
     ax.legend(lines, [l.get_label() for l in lines], fontsize=8, loc="upper left")
 
-    fig.suptitle(f"Vertical slice, seed 0, FordA, c={c}", y=1.02)
+    fig.suptitle(f"Vertical slice — {title}, c={c}", y=1.02)
     fig.tight_layout()
     fig.savefig(out / "slice.png", dpi=130, bbox_inches="tight")
     plt.close(fig)

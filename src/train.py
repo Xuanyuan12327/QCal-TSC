@@ -63,7 +63,7 @@ def train_one(data: dict, seed: int = 0, cfg: dict | None = None,
     set_determinism(seed, c["threads"])
     rng = np.random.default_rng(seed)
 
-    model = FCN()
+    model = FCN(n_class=int(data.get("n_class", 2)))
     opt = torch.optim.Adam(model.parameters(), lr=c["lr"], weight_decay=c["weight_decay"])
     lossf = nn.CrossEntropyLoss()
 
@@ -119,10 +119,11 @@ def train_one(data: dict, seed: int = 0, cfg: dict | None = None,
     hist["seconds"] = time.time() - t0
 
     CKPT_DIR.mkdir(parents=True, exist_ok=True)
-    torch.save({"state_dict": model.state_dict(), "cfg": c, "seed": seed,
+    tag = data.get("name", "forda")
+    torch.save({"state_dict": model.state_dict(), "cfg": c, "seed": seed, "dataset": tag,
                 "hist": {k: v for k, v in hist.items() if isinstance(v, list)} | {
                     "best_epoch": best["epoch"], "best_val_acc": best["acc"]}},
-               CKPT_DIR / f"forda_s{seed}.pt")
+               CKPT_DIR / f"{tag}_s{seed}.pt")
     return model, hist
 
 
