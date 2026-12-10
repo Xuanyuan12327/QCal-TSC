@@ -26,11 +26,12 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from data import load_dataset                                   # noqa: E402
 from metrics import (confidence_gap, ece, ece_parts, nll,             # noqa: E402
-                     paired_se_drank, risk_own_risk_fixed, top_label_conf)
+                     paired_se_dcal, paired_se_drank, risk_own_risk_fixed,
+                     top_label_conf)
 from model import FCN, fold_bn                                  # noqa: E402
 from quant import quantize_per_channel_torch                    # noqa: E402
 from train import _logits_of, _softmax, train_one               # noqa: E402
-from validity import assess_width                               # noqa: E402
+from validity import assess_width, width_boundary                # noqa: E402
 
 WIDTHS = [32, 8, 6, 5, 4, 3, 2]          # 32 = FP32 基线
 OUT = ROOT / "results" / "slice"
@@ -61,7 +62,11 @@ def main() -> None:
     a = ap.parse_args()
 
     global OUT
-    OUT = ROOT / "results" / f"slice_{a.dataset}"
+    # 目录必须区分子集：2026-12-10 踩过——先跑 val 再跑 test，
+    # 后者把前者的 slice_table.json 直接覆盖，于是「val 与 test 的对比」
+    # 只剩一个文件。默认 val 沿用旧路径，test 加后缀。
+    OUT = ROOT / "results" / (f"slice_{a.dataset}" if a.split == "val"
+                              else f"slice_{a.dataset}_{a.split}")
     OUT.mkdir(parents=True, exist_ok=True)
     print("=" * 70)
     print(f"垂直切片 | {a.dataset} | seed={a.seed} | c={a.c} | split={a.split} "
@@ -70,11 +75,11 @@ def main() -> None:
     if a.split == "test":
         print("  !! 正在读 TEST —— 本次访问将写入 results/test_access_log.md")
 
-    print("\n[1/5] 数据")
+    print("\n[1/6] 数据")
     d = load_dataset(a.dataset)
     K = d["n_class"]
 
-    print("\n[2/5] 训练")
+    print("\n[2/6] 训练")
     ck = ROOT / "results" / "checkpoints" / f"{a.dataset}_s{a.seed}.pt"
     if ck.exists() and not a.force:
         print(f"    复用 {ck.name}")
@@ -86,14 +91,14 @@ def main() -> None:
     be, ba = hist.get("best_epoch"), hist.get("best_val_acc")
     print(f"    best epoch={be}  val_acc={ba:.4f}" if ba is not None else f"    best epoch={be}")
 
-    print("\n[3/5] BN 折叠")
+    print("\n[3/6] BN 折叠")
     folded = fold_bn(model)
     with torch.no_grad():
         a1 = model(torch.from_numpy(d["xval"][:32]))
         a2 = folded(torch.from_numpy(d["xval"][:32]))
     print(f"    折叠前后 max|Δlogit|={(a1-a2).abs().max().item():.2e}")
 
-    print("\n[3.5/5] T 保序检查（拟合 T，看 max_k p_k 的序变不变）")
+    print("\n[3.5/6] T 保序检查（拟合 T，看 max_k p_k 的序变不变）")
     tc = t_order_check(folded, d, K, a.c, split=a.split)
     print(f"    T = {tc['T']:.3f}   NLL {tc['nll_raw']:.4f} -> {tc['nll_T']:.4f}")
     print(f"    argmax 一致率 {tc['argmax_same']*100:.1f}%   "
@@ -104,8 +109,9 @@ def main() -> None:
     print(f"    -> {verdict}；K={K} 时理论预期 "
           f"{'保序' if K == 2 else '可能改写'}")
 
-    print("\n[4/5] 逐位宽推理")
-    xs, yte = d[f"x{a.split}"], d[f"y{a.split}"]
+    print("\n[4/6] 逐位宽推理")
+    _sk = _split_key(a.split)
+    xs, yte = d[f"x{_sk}"], d[f"y{_sk}"]
     logits, rows = {}, []
     for b in WIDTHS:
         qm = quantize_model(folded, b)
@@ -122,7 +128,7 @@ def main() -> None:
     conf_fix = rows[0]["conf"]                    # FP32 的排序，对所有位宽是同一批
     corr_fix = rows[0]["correct"] > 0.5
     print(f"    {'bit':>4} {'acc':>7} {'ECE':>7} {'DCal':>7} {'-ΔAcc':>7} {'Δmean':>7} "
-          f"{'Δresid':>7} {'DRank':>7} {'SE':>6} {'D/SE':>5} {'gain':>7} {'ΔAcc':>7} "
+          f"{'Δresid':>7} {'DRank':>7} {'SE':>6} {'SEc':>5} {'D/SE':>5} {'gain':>7} {'ΔAcc':>7} "
           f"{'校准':>4} {'排序':>4}  理由")
     for r in rows:
         rr = risk_own_risk_fixed(r["conf"], conf_fix, r["correct"], a.c)
@@ -136,18 +142,45 @@ def main() -> None:
         r["d_meanconf_pp"] = r["gap_pp"] = (r["gap"] - rows[0]["gap"]) * 100
         r["d_resid_pp"] = r["dcal"] - r["d_acc_pp"] - r["d_meanconf_pp"]
         r["resid"] = r["ece"] - r["gap"]
-        # 排序侧分辨率：paired SE 是 seed 平均压不下去的那部分噪声
+        # 两侧的分辨率：paired SE 是 seed 平均压不下去的那部分噪声
         r["se_rank"] = paired_se_drank(r["conf"], conf_fix, r["correct"], a.c)
+        r["se_cal"] = paired_se_dcal(r["conf"], r["correct"], conf_fix,
+                                     rows[0]["correct"])
         r["z_se"] = (r["drank"] / (2 * r["se_rank"])) if r["se_rank"] > 0 else float("nan")
         print(f"    {r['bits']:>4} {r['acc']*100:6.2f}% {r['ece']*100:6.2f}% "
               f"{r['dcal']:+6.2f} {r['d_acc_pp']:+6.2f} {r['d_meanconf_pp']:+6.2f} "
               f"{r['d_resid_pp']:+6.2f} {r['drank']*100:+6.2f} "
-              f"{r['se_rank']*100:6.2f} {r['z_se']:5.2f} "
+              f"{r['se_rank']*100:6.2f} {r['se_cal']:5.2f} {r['z_se']:5.2f} "
               f"{r['gain_own']*100:+6.2f} {r['d_acc']*100:+6.2f} "
               f"{'ok' if r['cal_ok'] else '删失':>4} {'ok' if r['rank_ok'] else '删失':>4}"
               f"  {r['deg_reason'] or r['censor_reason']}")
 
-    print("\n[5/5] 出图")
+    # ---- 边界求解：把 b_cal / b_rank 从「文档里的定义」变成「跑出来的数」----
+    # 两侧都必须带自己的 paired SE。校准侧若只给 0.2pp 地板，FordA 8-bit 的
+    # DCal=+0.54pp 会以 z=2.7 越线、b_cal 停在 8——这是 2026-12-10 一接上
+    # 边界求解就撞出来的假阳性，也是「抽样噪声不因指标换名字而消失」的实证。
+    q = [r for r in rows if r["bits"] != 32]
+    bw_cal = width_boundary(d_pp=[r["dcal"] for r in q],
+                            se_pp=[r["se_cal"] for r in q],       # 已是 pp（函数内已 ×100）
+                            measurable=[r["cal_ok"] for r in q],
+                            degenerate=[r["degenerate"] for r in q],
+                            bits=[r["bits"] for r in q])
+    bw_rank = width_boundary(bits=[r["bits"] for r in q],
+                             d_pp=[r["drank"] * 100 for r in q],
+                             se_pp=[r["se_rank"] * 100 for r in q],
+                             measurable=[r["rank_ok"] for r in q],
+                             degenerate=[r["degenerate"] for r in q])
+
+    def _fmt(bw: dict) -> str:
+        return (f"{bw['b_fail']}" if bw["b_fail"] is not None
+                else f"≤{bw['b_upper']}（删失）")
+
+    print(f"\n[5/6] 边界（k=1.0，SESOI=max(2·sd, 2·SE, 0.2pp) 逐档）")
+    print(f"    校准侧 b_cal = {_fmt(bw_cal)}   排序侧 b_rank = {_fmt(bw_rank)}")
+    if bw_cal["fail_censored"] and bw_rank["fail_censored"]:
+        print("    两侧均为右删失：「全程未越线」只等于「b_fail ≤ b_upper」，"
+              "不是「确认安全」")
+    print("\n[6/6] 出图")
     _plot(rows, OUT, a.c, title=f"{a.dataset} seed {a.seed}")
 
     # 落盘：只存标量，向量另存 npz
@@ -157,6 +190,15 @@ def main() -> None:
                     "split": a.split, "n_eval": int(len(yte)),
                     "testable": {"cal": [r["bits"] for r in rows if r["cal_ok"]],
                                  "rank": [r["bits"] for r in rows if r["rank_ok"]]},
+                    "boundary": {"k": 1.0,
+                                 "cal": {k: bw_cal[k] for k in
+                                         ("b_fail", "b_deg", "b_upper", "b_usable",
+                                          "fail_censored", "measurable_bits")},
+                                 "rank": {k: bw_rank[k] for k in
+                                          ("b_fail", "b_deg", "b_upper", "b_usable",
+                                           "fail_censored", "measurable_bits")},
+                                 "per_width": {"cal": bw_cal["per_width"],
+                                               "rank": bw_rank["per_width"]}},
                     "t_order": tc, "rows": table}, ensure_ascii=False, indent=2),
         encoding="utf-8")
     if a.split == "test":
@@ -167,6 +209,16 @@ def main() -> None:
     print(f"\n    表 -> {OUT/'slice_table.json'}")
     print(f"    图 -> {OUT/'slice.png'}")
     print(f"    logits -> {OUT/'slice_logits.npz'}")
+
+
+def _split_key(split: str) -> str:
+    """`--split test` 对应的字典键是 `te`，不是 `test`。
+
+    2026-12-10 踩过：支持 `--split` 之后 `val` 分支跑通了，
+    `test` 分支一直没人跑，一跑就在 `d["xtest"]` 上 KeyError。
+    **新增分支必须每个分支都真跑一次**，否则「支持了」只是一句声明。
+    """
+    return "te" if split == "test" else split
 
 
 def log_test_access(dataset: str, seed: int, c: float, n: int, rank_ok: list) -> None:
@@ -197,7 +249,8 @@ def t_order_check(model, d: dict, k: int, c: float, split: str = "val") -> dict:
     from scipy.optimize import minimize_scalar
 
     z_cal = _logits_of(model, d["xcal"])
-    z_te = _logits_of(model, d[f"x{split}"])
+    _sk = _split_key(split)
+    z_te = _logits_of(model, d[f"x{_sk}"])
 
     def f(T: float) -> float:
         return nll(_softmax(z_cal / T), d["ycal"])
@@ -218,7 +271,7 @@ def t_order_check(model, d: dict, k: int, c: float, split: str = "val") -> dict:
     rho = float(spearmanr(conf_raw, conf_t).statistic)
 
     return {"T": T, "argmax_same": argmax_same, "topc_swap": swap, "spearman": rho,
-            f"nll_raw": nll(p_raw, d[f'y{split}']), "nll_T": nll(p_t, d[f'y{split}'])}
+            f"nll_raw": nll(p_raw, d[f'y{_sk}']), "nll_T": nll(p_t, d[f'y{_sk}'])}
 
 
 def _plot(rows: list[dict], out: Path, c: float, title: str = "") -> None:

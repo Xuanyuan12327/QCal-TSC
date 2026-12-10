@@ -1,6 +1,7 @@
 .venv/
 .venv_repro/
 __pycache__/
+.pytest_cache/
 *.pyc
 data/raw/
 data/processed/

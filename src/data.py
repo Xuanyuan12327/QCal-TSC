@@ -114,7 +114,7 @@ def load_forda(verbose: bool = True) -> dict:
     return load_dataset("forda", verbose=verbose)
 
 
-def _self_test() -> None:
+def _self_test() -> list[tuple[str, bool, str]]:
     ok = []
     for name in ("forda", "electricdevices"):
         d = load_dataset(name, verbose=False)
@@ -137,12 +137,9 @@ def _self_test() -> None:
         m = np.abs(d["xtr"].mean(axis=2)).max()
         ok.append((f"{name} z-norm 生效", m < 1e-5, f"max|mean|={m:.1e}"))
 
-    print("data.py 自检")
-    for nm, passed, info in ok:
-        print(f"  [{'PASS' if passed else 'FAIL'}] {nm:32s} {info}")
-    if not all(p for _, p, _ in ok):
-        raise SystemExit("自检未通过")
+    return ok
 
 
 if __name__ == "__main__":
-    _self_test()
+    from _selftest import report
+    raise SystemExit(report(_self_test(), "data"))

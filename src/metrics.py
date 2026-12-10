@@ -102,6 +102,31 @@ def paired_se_drank(conf_own: np.ndarray, conf_fixed: np.ndarray,
     return float(d.std(ddof=1))
 
 
+def paired_se_dcal(conf_b: np.ndarray, corr_b: np.ndarray,
+                   conf_ref: np.ndarray, corr_ref: np.ndarray,
+                   n_boot: int = 500, seed: int = 0) -> float:
+    """`DCal` 的 paired bootstrap 标准误（**单位 pp**）。
+
+    为什么校准侧也必须有这一项（2026-12-10 被代码直接抓出来）：
+    校准侧的 `SESOI` 若只有 `0.2pp` 相关度地板，FordA 8-bit 的
+    `DCal = +0.54pp` 就会以 `z = 2.7` 越线，`b_cal` 停在 **8**——
+    等于宣布「8-bit 起校准就失效」，荒谬到一眼能看出来，但在自动报告里
+    它会静静躺在那里。抽样噪声不因为「这一侧叫校准」就消失。
+
+    实现上必须**配对**：同一次重采样里，`b` 与参照用同一批索引，
+    否则估的是「两个独立样本的差」，会把方差抬高约 √2。
+    每次重采样要重算 ECE（分箱依赖被抽到的样本），所以是 O(n_boot) 次
+    分箱，不是解析式——500 次 × 6 档在 540 条上约 2 s。
+    """
+    n = len(conf_b)
+    rng = np.random.default_rng(seed)
+    d = np.empty(n_boot, dtype=np.float64)
+    for i in range(n_boot):
+        idx = rng.integers(0, n, n)
+        d[i] = ece(conf_b[idx], corr_b[idx]) - ece(conf_ref[idx], corr_ref[idx])
+    return float(d.std(ddof=1) * 100.0)
+
+
 def nll(probs: np.ndarray, y: np.ndarray, eps: float = 1e-12) -> float:
     p = np.clip(probs[np.arange(len(y)), y], eps, 1.0)
     return float(-np.log(p).mean())
@@ -233,7 +258,7 @@ def selective_gain(conf: np.ndarray, correct: np.ndarray, c: float) -> float:
 # --------------------------------------------------------------------------- #
 
 
-def _self_test() -> None:
+def _self_test() -> list[tuple[str, bool, str]]:
     rng = np.random.default_rng(0)
     out: list[tuple[str, bool, str]] = []
 
@@ -369,12 +394,27 @@ def _self_test() -> None:
                 se_same == 0.0 and se_rand > 0.0,
                 f"same={se_same:.2e}, rand={se_rand*100:.2f}pp"))
 
-    print("metrics.py 自检")
-    for name, passed, info in out:
-        print(f"  [{'PASS' if passed else 'FAIL'}] {name:44s} {info}")
-    if not all(p for _, p, _ in out):
-        raise SystemExit("自检未通过")
+    # ---- 9c. paired_se_dcal：同一模型应为 0；0.5pp 的假效应必须被噪声盖住 ----
+    # 这条守的是 2026-12-10 的真事故：校准侧若只有 0.2pp 地板，
+    # FordA 8-bit 的 DCal=+0.54pp 会以 z=2.7 越线，b_cal 停在 8。
+    se_d0 = paired_se_dcal(cf, corr3, cf, corr3, n_boot=200)
+    out.append(("paired_se_dcal：同一模型 == 0",
+                se_d0 == 0.0, f"SE={se_d0:.3e}pp"))
+
+    # 把 5% 的样本翻转成错：ΔAcc=−5pp，ECE 随之动。**注意 `DCal` 的符号
+    # 在这里是负的**（模型本来接近完美校准，准确率下降让 `gap` 更负、
+    # ECE 反而降）——所以判据只能看 `|DCal|/SE`，不能看带符号的 `DCal`。
+    corr_shift = corr3.copy()
+    corr_shift[np.where(corr3 > 0)[0][:60]] = 0.0
+    se_d1 = paired_se_dcal(cf, corr_shift, cf, corr3, n_boot=200)
+    e_shift = (ece(cf, corr_shift) - ece(cf, corr3)) * 100
+    out.append(("paired_se_dcal：5pp 的准确率扰动 >> 其 SE（|z|>3）",
+                abs(e_shift) / se_d1 > 3.0,
+                f"DCal={e_shift:+.2f}pp, SE={se_d1:.2f}pp, |z|={abs(e_shift)/se_d1:.1f}"))
+
+    return out
 
 
 if __name__ == "__main__":
-    _self_test()
+    from _selftest import report
+    raise SystemExit(report(_self_test(), "metrics"))

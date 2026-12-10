@@ -1,6 +1,6 @@
 """一条命令复现全部结果。
 
-    python scripts/run_all.py --verify          # 只跑四个模块的自检（约 15 s）
+    python scripts/run_all.py --verify          # 跑 tests/（pytest，含 6 个模块自检）
     python scripts/run_all.py --stage slice     # 单 seed 垂直切片（训练约 8 min）
     python scripts/run_all.py --stage onnx      # ONNX 导出 + INT8 量化（约 10 s）
     python scripts/run_all.py --stage all       # 上面全跑
@@ -20,7 +20,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PY = sys.executable
 
-SELFTESTS = ["src/model.py", "src/quant.py", "src/metrics.py", "src/data.py"]
+SELFTESTS = ["src/model.py", "src/quant.py", "src/metrics.py",
+             "src/data.py", "src/validity.py", "src/train.py"]
 
 
 def run(cmd: list[str], label: str) -> bool:
@@ -34,6 +35,18 @@ def run(cmd: list[str], label: str) -> bool:
 
 
 def verify() -> bool:
+    """优先走 pytest（`tests/` 是权威入口），没有 pytest 时回落逐个自检。
+
+    为什么不让 `--verify` 继续逐个跑模块：那样会绕开 `tests/`，
+    而 `tests/` 里有两条模块自检**覆盖不到**的守门——
+    「自检不许改写生产 checkpoint」和边界求解的接口契约。
+    一个绕过权威入口的「一键验证」比没有更糟：它给出绿灯，但验的是旧东西。
+    """
+    has_pytest = subprocess.run([PY, "-c", "import pytest"], cwd=ROOT,
+                                capture_output=True).returncode == 0
+    if has_pytest:
+        return run([PY, "-m", "pytest"], "pytest tests/")
+    print("\n[pytest 未安装，回落到逐个自检]")
     all_ok = True
     for f in SELFTESTS:
         all_ok &= run([PY, f], f"自检 {f}")

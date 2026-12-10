@@ -98,7 +98,7 @@ def best_alpha_per_channel_torch(
 # --------------------------------------------------------------------------- #
 # 自检：正例 + 负例，缺一不可
 # --------------------------------------------------------------------------- #
-def _self_test() -> None:
+def _self_test() -> list[tuple[str, bool, str]]:
     torch.manual_seed(0)
     results: list[tuple[str, bool, str]] = []
 
@@ -168,12 +168,9 @@ def _self_test() -> None:
     results.append(("MSE-clip 不劣于 MinMax", mse_clip <= mse_minmax * 1.0001,
                     f"MinMax={mse_minmax:.5f} vs clip={mse_clip:.5f}"))
 
-    print("quant.py 自检")
-    for name, passed, info in results:
-        print(f"  [{'PASS' if passed else 'FAIL'}] {name:38s} {info}")
-    if not all(p for _, p, _ in results):
-        raise SystemExit("自检未通过")
+    return results
 
 
 if __name__ == "__main__":
-    _self_test()
+    from _selftest import report
+    raise SystemExit(report(_self_test(), "quant"))

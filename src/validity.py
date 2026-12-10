@@ -133,11 +133,109 @@ def assess_width(correct_b: np.ndarray, pred: np.ndarray, conf_b: np.ndarray,
 
 
 # --------------------------------------------------------------------------- #
-# 3. 自检
+# 3. 噪声地板与边界求解（方案 §1.4）
+# --------------------------------------------------------------------------- #
+
+# 相关度地板：低于它的差异没有工程含义（N=1320、c=0.8 时约 2.6 条样本）。
+# **与 N 无关**——随 N 变的是抽样噪声，由 `2×se_pp` 承担。
+DEFAULT_FLOOR_PP = 0.2
+
+
+def sesoi(sd_pp: float | None, se_pp: float | None,
+          floor_pp: float = DEFAULT_FLOOR_PP) -> float:
+    """三层地板逐档取 `max`（单位 pp）。方案 §1.4 的 `SESOI_side(b)`。
+
+    | 项 | 管什么 | 何时可估 |
+    |---|---|---|
+    | `2 × sd_pp` | **训练噪声**：换初始化/数据顺序，这个位宽的 `D` 漂多少 | 10 seeds 后 |
+    | `2 × se_pp` | **抽样噪声**：同批评估样本上的重采样抖动 | 任何时候 |
+    | `floor_pp` | **相关度地板**：低到没有工程含义 | 常数 |
+
+    **必须逐档 `max`，不能用 `median_b`。**FordA 的 8/6-bit 因为 `DRank≈0`
+    导致 `SE≈0`，三档中位数会落到 `0.2pp` 以下，`z(4-bit)` 因此虚高，
+    `b_rank` 会留在 5——门槛被「没效应的档」投了票。逐档取 max 让每一档
+    只受自己那份噪声约束。
+
+    `sd_pp=None` 表示还没有 10-seed 结果（单 seed 探索阶段），此时只剩两层。
+    这不是「地板更松」而是「有一层还没测」，报告须标注。
+    """
+    parts = [float(floor_pp)]
+    if se_pp is not None and np.isfinite(se_pp):
+        parts.append(2.0 * float(se_pp))
+    if sd_pp is not None and np.isfinite(sd_pp):
+        parts.append(2.0 * float(sd_pp))
+    return float(max(parts))
+
+
+def width_boundary(bits, d_pp, se_pp, measurable, degenerate,
+                   sd_pp=None, k: float = 1.0,
+                   floor_pp: float = DEFAULT_FLOOR_PP) -> dict:
+    """解出 `b_fail / b_deg / b_upper / b_usable`。方案 §1.2 的定义落地。
+
+    参数都是**按位宽的并列列表**（只传量化位宽，不要传 FP32=32 那一档，
+    否则 `b_upper` 会被抬到 31）：
+
+    - `bits`        位宽，降序
+    - `d_pp`        该侧的 `D`（pp；删失档可填 `nan`）
+    - `se_pp`       paired bootstrap SE（pp）
+    - `measurable`  该侧可测（`cal_ok` / `rank_ok`）
+    - `degenerate`  模型已塌（四信号）
+    - `sd_pp`       逐位宽 `sd_seed`（pp），单 seed 时传 `None`
+
+    三条容易写错的语义，都在这里钉住：
+
+    1. **`b_fail` 是「越线的最高位宽」**，位宽越大越早坏，所以取 `max`。
+    2. **`b_fail` 为空集时只断言 `b_fail ≤ b_upper`**，返回 `b_fail=None` 且
+       `fail_censored=True`。报告写「`b_rank ≤ 3`」，不写「`= −∞`」——
+       后者把「没测」写成「测了且没坏」。
+    3. **`b_deg` 与 `b_upper` 是两件事**：前者说模型塌了，后者说这个指标
+       在这档读不出来。校准侧通常能读到更低位宽，所以两者不该合并。
+    """
+    bits = list(bits)
+    n = len(bits)
+    for name, seq in (("d_pp", d_pp), ("se_pp", se_pp),
+                      ("measurable", measurable), ("degenerate", degenerate)):
+        if len(seq) != n:
+            raise ValueError(f"{name} 长度 {len(seq)} != bits 长度 {n}")
+    sd_list = [None] * n if sd_pp is None else list(sd_pp)
+
+    per_width = []
+    for i, b in enumerate(bits):
+        floor_b = sesoi(sd_list[i], se_pp[i], floor_pp)
+        d = float(d_pp[i])
+        z = d / floor_b if np.isfinite(d) and floor_b > 0 else float("nan")
+        failed = bool(measurable[i]) and np.isfinite(z) and z > k
+        per_width.append({"bits": b, "d_pp": d, "se_pp": float(se_pp[i]),
+                          "sesoi_pp": floor_b, "z": z,
+                          "measurable": bool(measurable[i]),
+                          "degenerate": bool(degenerate[i]), "failed": failed})
+
+    m = [b for b, ok in zip(bits, measurable) if ok]
+    failed_bits = [r["bits"] for r in per_width if r["failed"]]
+    deg_bits = [b for b, dg in zip(bits, degenerate) if dg]
+
+    b_fail = max(failed_bits) if failed_bits else None
+    b_deg = max(deg_bits) if deg_bits else None
+    # 只断言 b_fail ≤ b_upper：可测集之外没有读数，那是右删失不是确认安全
+    b_upper = (min(m) - 1) if m else (min(bits) if bits else None)
+
+    anchor = b_fail if b_fail is not None else b_upper
+    if anchor is None and b_deg is None:
+        b_usable = None
+    else:
+        b_usable = max([x for x in (anchor, b_deg) if x is not None])
+
+    return {"per_width": per_width, "b_fail": b_fail, "b_deg": b_deg,
+            "b_upper": b_upper, "b_usable": b_usable,
+            "fail_censored": b_fail is None, "measurable_bits": m}
+
+
+# --------------------------------------------------------------------------- #
+# 4. 自检
 # --------------------------------------------------------------------------- #
 
 
-def _self_test() -> None:
+def _self_test() -> list[tuple[str, bool, str]]:
     rng = np.random.default_rng(0)
     out: list[tuple[str, bool, str]] = []
     n = 2000
@@ -212,12 +310,58 @@ def _self_test() -> None:
     out.append(("置信度上升不触发（单向）", dg3["median_prob_drop_pp"] < 0,
                 f"drop={dg3['median_prob_drop_pp']:+.2f}pp"))
 
-    print("validity.py 自检")
-    for name, passed, info in out:
-        print(f"  [{'PASS' if passed else 'FAIL'}] {name:40s} {info}")
-    if not all(p for _, p, _ in out):
-        raise SystemExit("自检未通过")
+    # ---- 6. 三层地板：用 FordA 的实测数字（单 seed，se 来自 paired bootstrap）----
+    # d_pp=0.66/0.95、se_pp=0.34/0.46 → SESOI 逐档 0.68/0.92
+    bits = [8, 6, 5, 4]
+    d_pp = [0.0, 0.0, 0.66, 0.95]
+    se_pp = [0.0, 0.0, 0.34, 0.46]
+    meas = [True] * 4
+    deg = [False] * 4
+    bw = width_boundary(bits, d_pp, se_pp, meas, deg)
+    z = {r["bits"]: r["z"] for r in bw["per_width"]}
+    out.append(("逐档 max：4-bit 以 z=1.03 越线、5-bit 以 0.97 不越",
+                bw["b_fail"] == 4 and z[4] > 1.0 > z[5],
+                f"z(5)={z[5]:.3f}, z(4)={z[4]:.3f} -> b_fail={bw['b_fail']}"))
+
+    # 反例：把三层压成 `median_b(2×SE)` 会把 5-bit 也判失效——这正是不能 median 的理由
+    med_floor = max(DEFAULT_FLOOR_PP, float(np.median([2 * s for s in se_pp])))
+    out.append(("反例：median 地板让 5-bit 也越线（故必须逐档 max）",
+                0.66 / med_floor > 1.0,
+                f"median 地板={med_floor:.3f}pp -> z(5-bit)={0.66 / med_floor:.2f}"))
+
+    # ---- 7. 右删失：全未越线时 b_fail 是 None，不是 −∞ ----
+    bw2 = width_boundary(bits, [0.0, 0.0, 0.0, 0.5], [0.0, 0.0, 0.2, 0.3], meas, deg)
+    out.append(("全未越线 -> b_fail=None、b_upper=3、fail_censored=True",
+                bw2["b_fail"] is None and bw2["b_upper"] == 3 and bw2["fail_censored"],
+                f"b_upper={bw2['b_upper']}, b_usable={bw2['b_usable']}"))
+
+    # ---- 8. 2-bit 退化不进 b_fail 而进 b_deg；3-bit 校准侧仍可测 -> b_upper=2 ----
+    bw3 = width_boundary([8, 6, 5, 4, 3, 2],
+                         [0.0, 0.0, 0.66, 0.95, np.nan, np.nan],
+                         [0.0, 0.0, 0.34, 0.46, np.nan, np.nan],
+                         [True, True, True, True, True, False],
+                         [False, False, False, False, False, True])
+    out.append(("退化档只进 b_deg：b_fail=4, b_deg=2, b_usable=4",
+                bw3["b_fail"] == 4 and bw3["b_deg"] == 2 and bw3["b_usable"] == 4,
+                f"b_fail={bw3['b_fail']}, b_deg={bw3['b_deg']}"))
+
+    # ---- 9. 分侧：参照失效把 rank 侧的可测集截到 4-bit -> b_upper=3 ----
+    # 刻意让 d 全为 0（不越线），单看 measurable 对 b_upper 的影响：
+    # 3/2-bit 参照失效 -> M={8,6,5,4} -> 只能断言 b_fail ≤ 3，
+    # 而同样这批数据在 cal 侧（bw3）能读到 3-bit -> b_upper=2。
+    nan4 = [np.nan] * 2
+    bw4 = width_boundary([8, 6, 5, 4, 3, 2],
+                         [0.0] * 4 + nan4, [0.0] * 4 + nan4,
+                         [True, True, True, True, False, False],
+                         [False] * 6)
+    out.append(("参照失效档：rank 侧 b_upper=3，cal 侧同数据可到 2",
+                bw4["b_upper"] == 3 and bw4["b_fail"] is None
+                and bw3["b_upper"] == 2,
+                f"rank b_upper={bw4['b_upper']} vs cal b_upper={bw3['b_upper']}"))
+
+    return out
 
 
 if __name__ == "__main__":
-    _self_test()
+    from _selftest import report
+    raise SystemExit(report(_self_test(), "validity"))

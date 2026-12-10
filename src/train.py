@@ -135,7 +135,7 @@ def train_one(data: dict, seed: int = 0, cfg: dict | None = None,
     return model, hist
 
 
-def _self_test() -> None:
+def _self_test() -> list[tuple[str, bool, str]]:
     """小规模冒烟测试：30 个 epoch 内必须把 val 准确率拉到明显高于随机。"""
     from data import load_forda
 
@@ -159,12 +159,9 @@ def _self_test() -> None:
     b = _logits_of(m2, d["xte"][:64])
     ok.append(("重载后 logits 一致", np.abs(a - b).max() < 1e-6, f"max|Δ|={np.abs(a-b).max():.1e}"))
 
-    print("train.py 冒烟测试")
-    for name, passed, info in ok:
-        print(f"  [{'PASS' if passed else 'FAIL'}] {name:32s} {info}")
-    if not all(p for _, p, _ in ok):
-        raise SystemExit("冒烟测试未通过")
+    return ok
 
 
 if __name__ == "__main__":
-    _self_test()
+    from _selftest import report
+    raise SystemExit(report(_self_test(), "train"))
