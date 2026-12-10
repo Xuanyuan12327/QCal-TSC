@@ -126,7 +126,7 @@ ED 上唯一可以硬说的是 **3-bit**：`DCal=+5.4pp`，相对基线 13.0% �
 | 项 | 状态 |
 |---|---|
 | 设计（方案 + 预注册 + 7 轮第三方复核） | 完成 |
-| 六个模块 + **15 项 pytest** | 完成，`pytest` 全绿约 105 s（其中 80 s 是 train 自检的 12 epoch） |
+| 六个模块 + **20 项 pytest** | 完成，`pytest` 全绿约 130 s（其中约 80 s 是 train 自检的 12 epoch） |
 | FordA 单 seed 切片（val + test） | 完成 |
 | ElectricDevices 单 seed 切片（`c=0.40`，test） | 完成 |
 | ONNX INT8 闭环 | 完成（体积/延迟/可靠性） |
@@ -144,7 +144,7 @@ ED 上唯一可以硬说的是 **3-bit**：`DCal=+5.4pp`，相对基线 13.0% �
 python -m venv .venv && .venv/Scripts/activate     # Windows
 pip install -r requirements.txt                    # 版本见 requirements-lock.txt
 
-python scripts/run_all.py --verify                        # pytest 全套，约 105 秒
+python scripts/run_all.py --verify                        # pytest 全套，约 130 秒
 python scripts/run_slice.py --dataset forda --split test   # 全链路，约 8 分钟（首次含训练）
 python scripts/run_slice.py --dataset electricdevices --c 0.40 --split test
 python scripts/run_all.py --stage onnx                    # INT8 数字，约 10 秒
