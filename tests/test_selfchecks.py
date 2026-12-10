@@ -1,4 +1,8 @@
-"""把五个模块的 `_self_test()` 冻进 pytest。
+"""把六个模块的 `_self_test()` 冻进 pytest。
+
+`model` 是 2026-12-10 评审 S3 补进列表的：它此前叫 `selftest()`、返回 `bool`，
+不在 `MODULES` 里，于是 `run_all --verify` 走 pytest 时 BN 折叠那三条断言
+（含 `max|Δ|=0.37 vs tol=1e-5` 的负例）被静默跳过。
 
 **为什么需要这一层。** 这些断言原本只在 `python src/x.py` 时跑，
 而没有任何东西会去跑它——于是「有了测试」只是一句声明。2026-12-10
@@ -19,7 +23,7 @@ import pytest
 
 from conftest import ROOT
 
-MODULES = ["data", "metrics", "quant", "train", "validity"]
+MODULES = ["data", "metrics", "model", "quant", "train", "validity"]
 
 
 @pytest.fixture(scope="session")

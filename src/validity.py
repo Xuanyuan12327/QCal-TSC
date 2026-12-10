@@ -140,6 +140,12 @@ def assess_width(correct_b: np.ndarray, pred: np.ndarray, conf_b: np.ndarray,
 # **与 N 无关**——随 N 变的是抽样噪声，由 `2×se_pp` 承担。
 DEFAULT_FLOOR_PP = 0.2
 
+# 相关度地板的敏感性网格。**第三个被扫的参数**（前两个是 `k` 与 seed 数）。
+# 为什么必须扫：`b_fail` 取「越线的最高位宽」，而最高位宽恰好是效应最小的那一档，
+# 于是地板的十分位就能把 `b_cal` 从 8 推到 4（见 `results/slice_electricdevices_test`）。
+# 一个常数决定结论，就是把结论交给阈值——这正是 `k` 扫描要防的事，地板同理。
+FLOOR_SWEEP_PP = (0.2, 0.5, 1.0, 2.0)
+
 
 def sesoi(sd_pp: float | None, se_pp: float | None,
           floor_pp: float = DEFAULT_FLOOR_PP) -> float:
@@ -151,10 +157,15 @@ def sesoi(sd_pp: float | None, se_pp: float | None,
     | `2 × se_pp` | **抽样噪声**：同批评估样本上的重采样抖动 | 任何时候 |
     | `floor_pp` | **相关度地板**：低到没有工程含义 | 常数 |
 
-    **必须逐档 `max`，不能用 `median_b`。**FordA 的 8/6-bit 因为 `DRank≈0`
-    导致 `SE≈0`，三档中位数会落到 `0.2pp` 以下，`z(4-bit)` 因此虚高，
-    `b_rank` 会留在 5——门槛被「没效应的档」投了票。逐档取 max 让每一档
-    只受自己那份噪声约束。
+    **必须逐档 `max`，不能用 `median_b`。**FordA 的 8/6-bit 的 `SE` 很小，
+    三档中位数会落到 `0.2pp` 以下，`z(4-bit)` 因此虚高，`b_rank` 会留在 5——
+    门槛被「没效应的档」投了票。逐档取 max 让每一档只受自己那份噪声约束。
+
+    ⚠️ **不要把「8/6-bit 的 `SE≈0`」解释成「因为 `DRank≈0`」**——那是旧版
+    `paired_se_drank` 的估计量假象（掩码固定时 `m_own ≡ m_fix`，两次求和之差
+    恒为 0）。重选 top-k 之后这两档的真实 SE 是 0.09 / 0.12pp 量级，被
+    `0.2pp` 相关度地板吸收。**结论不变，但解释必须换**：不是「没效应所以没噪声」，
+    而是「有噪声，只是小于相关度地板」。
 
     `sd_pp=None` 表示还没有 10-seed 结果（单 seed 探索阶段），此时只剩两层。
     这不是「地板更松」而是「有一层还没测」，报告须标注。
@@ -228,6 +239,204 @@ def width_boundary(bits, d_pp, se_pp, measurable, degenerate,
     return {"per_width": per_width, "b_fail": b_fail, "b_deg": b_deg,
             "b_upper": b_upper, "b_usable": b_usable,
             "fail_censored": b_fail is None, "measurable_bits": m}
+
+
+# --------------------------------------------------------------------------- #
+# 3.5 k 扫描：把「单一 Δb 点值」换成「Δb(k) 的整条阶梯线」
+# --------------------------------------------------------------------------- #
+
+# 方案 §1.4 / 预注册第 4 条声明的扫描区间。**这是主结论的形态，不是可选装饰**：
+# 「不报单一 Δb 点值作主结论」「Δb(k) 多次变号 → 报整条曲线，不取 k*」。
+K_GRID = tuple(float(round(x, 2)) for x in np.arange(0.25, 4.0 + 1e-9, 0.05))
+
+
+def _eval_at(per_width: list[dict], k: float) -> dict:
+    """在给定 `k` 上取这一侧的阶梯读数（`z > k` 即越线，越线的最高位宽为 `b_fail`）。"""
+    meas = [r for r in per_width if r["measurable"]]
+    fail = [r for r in meas if np.isfinite(r["z"]) and float(r["z"]) > k]
+    top = max(fail, key=lambda r: r["bits"]) if fail else None
+    return {"k": float(k),
+            "b_fail": top["bits"] if top is not None else None,
+            "b_upper": (min(r["bits"] for r in meas) - 1) if meas else None,
+            "driver": top["bits"] if top is not None else None,
+            "z_driver": float(top["z"]) if top is not None else None,
+            "d_driver": float(top.get("d_pp", float("nan"))) if top is not None else None,
+            "margin": (float(top["z"]) - k) if top is not None else None}
+
+
+def boundary_curve(per_width: list[dict], k_grid=K_GRID) -> list[dict]:
+    """在给定网格上采样阶梯线（出图 / 落盘用）。
+
+    `SESOI` 与 `k` 无关（地板只由噪声定），所以扫 `k` **不需要重算 `z`**，
+    只要在每个 `k` 上重新取「越线集的最高位宽」。曲线因此必然是阶梯。
+
+    ⚠️ **网格只是采样，不是断点。**0.05 步长会把真实断点量化到最近的格点，
+    报「`Δb` 在 `k ∈ [0.50, 0.85]` 为正」比真实区间窄一档。要报区间请用
+    `compare_boundaries`——它直接在 `z` 上取精确断点。
+    """
+    return [_eval_at(per_width, float(k)) for k in k_grid]
+
+
+def _verdict(bc, br, bu_c, bu_r) -> tuple:
+    """两侧各自的 `b_fail`（可为 `None` = 右删失）-> (`Δb`, 界, 结论)。"""
+    if bc is not None and br is not None:
+        db = br - bc
+        return db, None, ("排序先失效" if db > 0 else
+                          ("校准先失效" if db < 0 else "同档失效"))
+    if bc is not None:
+        bound = (bu_r - bc) if bu_r is not None else None
+        if bound is None:
+            return None, None, "不可判（排序侧无可测位宽）"
+        if bound < 0:
+            return None, bound, f"排序不早于校准（Δb ≤ {bound}）"
+        if bound == 0:
+            return None, bound, "不可判（Δb ≤ 0，零与负不可分）"
+        return None, bound, f"不可判（Δb ≤ {bound} > 0）"
+    if br is not None:
+        bound = (br - bu_c) if bu_c is not None else None
+        if bound is None:
+            return None, None, "不可判（校准侧无可测位宽）"
+        if bound > 0:
+            return None, bound, f"校准不早于排序（Δb ≥ {bound}）"
+        if bound == 0:
+            return None, bound, "不可判（Δb ≥ 0，零与正不可分）"
+        return None, bound, f"不可判（Δb ≥ {bound} < 0）"
+    return None, None, "不可判（两侧皆删失）"
+
+
+def compare_boundaries(per_width_cal: list[dict], per_width_rank: list[dict],
+                       k_grid=K_GRID) -> dict:
+    """`Δb(k)` 的**精确**分段表。方案 §1.4「扫 `k` 求 `k*`」的落地。
+
+    **为什么不用网格步长当区间端点。**`b_fail(k) = max{ b : z_b > k }` 是
+    右连续的阶梯，跳变点只可能是某个 `z_b` 本身。0.05 的网格会把断点量化到
+    最近的格点（把 `[0.25, 0.486)` 报成 `[0.25, 0.45]`），区间宽度因此系统性
+    偏窄一档。所以这里取**两侧全部 `z` 的并集**当断点，在相邻断点的中点求值——
+    区间端点精确，且不依赖步长。网格采样仍然保留（`boundary_curve`，出图用）。
+
+    三种情形必须分开报（见 `_verdict`）：两侧都有读数时给 `Δb` 点值；某一侧
+    右删失时**只能给界**（`Δb ≤ b_upper − b_cal`），且界为 0 时「零与负不可分」，
+    不能写成「排序不早于校准」这种肯定句。
+
+    `k* = sup{ k : Δb(k) > 0 }` 只在整条曲线上 `Δb` 符号稳定时才配叫 `k*`；
+    多次变号时方案判读规则是「报整条曲线，不取 `k*`」，`sign_changes` 就是
+    用来触发这条规则的。
+    """
+    kmin, kmax = float(min(k_grid)), float(max(k_grid))
+    bps = set()
+    for pw in (per_width_cal, per_width_rank):
+        for r in pw:
+            z = float(r["z"])
+            if r["measurable"] and np.isfinite(z) and kmin < z < kmax:
+                bps.add(round(z, 6))
+    edges = [kmin] + sorted(bps) + [kmax]
+
+    regions = []
+    for lo, hi in zip(edges, edges[1:]):
+        if hi <= lo:
+            continue
+        mid = 0.5 * (lo + hi)
+        c, r = _eval_at(per_width_cal, mid), _eval_at(per_width_rank, mid)
+        db, bound, verdict = _verdict(c["b_fail"], r["b_fail"], c["b_upper"], r["b_upper"])
+        regions.append({"k_lo": lo, "k_hi": hi, "k_mid": round(mid, 6),
+                        "b_cal": c["b_fail"], "b_rank": r["b_fail"],
+                        "b_upper_cal": c["b_upper"], "b_upper_rank": r["b_upper"],
+                        "db": db, "db_bound": bound, "verdict": verdict,
+                        "driver_cal": c["driver"], "z_driver_cal": c["z_driver"],
+                        "d_driver_cal": c["d_driver"],
+                        "driver_rank": r["driver"], "z_driver_rank": r["z_driver"],
+                        "d_driver_rank": r["d_driver"],
+                        "width": round(hi - lo, 6),
+                        "share": round((hi - lo) / (kmax - kmin), 4)})
+
+    # 相邻区间结论相同就合并：断点是 `z`，但某个 `z` 未必改变 `b_fail`
+    # （被同侧更高位宽盖住），不合并会报出「同一结论的两个区间」这种噪声。
+    merged: list[dict] = []
+    for reg in regions:
+        key = (reg["b_cal"], reg["b_rank"], reg["db"], reg["db_bound"], reg["verdict"])
+        if merged and merged[-1]["_key"] == key:
+            merged[-1]["k_hi"] = reg["k_hi"]
+            merged[-1]["width"] = round(reg["k_hi"] - merged[-1]["k_lo"], 6)
+            merged[-1]["share"] = round(merged[-1]["width"] / (kmax - kmin), 4)
+            continue
+        reg["_key"] = key
+        merged.append(reg)
+    for reg in merged:
+        reg.pop("_key")
+    regions = merged
+
+    span = kmax - kmin
+    pos = sum(reg["width"] for reg in regions if reg["db"] is not None and reg["db"] > 0)
+    neg = sum(reg["width"] for reg in regions if reg["db"] is not None and reg["db"] < 0)
+    pos_regs = [reg for reg in regions if reg["db"] is not None and reg["db"] > 0]
+
+    # 网格采样（落盘/出图；不参与区间端点）
+    grid = []
+    for k in k_grid:
+        c, r = _eval_at(per_width_cal, float(k)), _eval_at(per_width_rank, float(k))
+        db, bound, verdict = _verdict(c["b_fail"], r["b_fail"], c["b_upper"], r["b_upper"])
+        grid.append({"k": float(k), "b_cal": c["b_fail"], "b_rank": r["b_fail"],
+                     "db": db, "db_bound": bound, "verdict": verdict})
+
+    cls = [-1 if reg["db"] is not None and reg["db"] < 0 else
+           (1 if reg["db"] is not None and reg["db"] > 0 else 0) for reg in regions]
+    changes = sum(1 for a, b in zip(cls, cls[1:]) if a != b)
+
+    at_one = next((reg for reg in regions if reg["k_lo"] <= 1.0 < reg["k_hi"]), None)
+    return {"regions": regions, "grid": grid,
+            "k_min": kmin, "k_max": kmax, "breakpoints": edges,
+            "share_positive": round(pos / span, 4),
+            "share_negative": round(neg / span, 4),
+            "share_undecidable": round(1.0 - pos / span - neg / span, 4),
+            "sign_changes": changes,
+            "k_star": (max(reg["k_hi"] for reg in pos_regs) if pos_regs else None),
+            "at_k1": at_one,
+            "uses_complete_sd": False}
+
+
+def floor_sweep(per_width_cal: list[dict], per_width_rank: list[dict],
+                ece_ref: float, floors=FLOOR_SWEEP_PP) -> dict:
+    """相关度地板 × `b_fail` 的敏感性表（`ece_ref` 传 FP32 的 ECE，小数）。
+
+    报 `b_fail` 与 `b_upper` 两列：某些地板下某侧会变成右删失，此时 `b_fail=None`
+    必须与「真的没坏」区分开，所以 `b_upper` 一起给。
+
+    另附一条**相对地板** `0.10 × ECE_FP32`（ECE 变化不到基线的 10% 不构成校准结论）。
+    它只作参照，不参与默认判决——默认仍是绝对 `0.2pp`，理由是那两条判据
+    （`acc ≤ 1.10×基线`、`−5pp` 参照门）已经在本项目里固定，不希望再引入
+    第四个未经检验的常数。**但相对地板的数必须报出来**，否则「ED 的 `b_cal`
+    是 8」会被读成一个事实，而它其实是「0.2pp 恰好是 8-bit 那 0.205pp 效应的
+    1.02 倍」这一算术巧合。
+    """
+    def _one(per_width, f):
+        bits = [r["bits"] for r in per_width]
+        bw = width_boundary(bits,
+                            d_pp=[r["d_pp"] for r in per_width],
+                            se_pp=[r["se_pp"] for r in per_width],
+                            measurable=[r["measurable"] for r in per_width],
+                            degenerate=[r["degenerate"] for r in per_width],
+                            floor_pp=f)
+        return bw["b_fail"], bw["b_upper"]
+
+    rows = []
+    for f in floors:
+        bc, bcu = _one(per_width_cal, f)
+        br, bru = _one(per_width_rank, f)
+        rows.append({"floor_pp": float(f), "b_cal": bc, "b_cal_upper": bcu,
+                     "b_rank": br, "b_rank_upper": bru})
+    rel = max(float(ece_ref) * 100.0 * 0.10, DEFAULT_FLOOR_PP)
+    bc, bcu = _one(per_width_cal, rel)
+    br, bru = _one(per_width_rank, rel)
+    rows.append({"floor_pp": round(rel, 3), "b_cal": bc, "b_cal_upper": bcu,
+                 "b_rank": br, "b_rank_upper": bru, "is_relative": True})
+
+    cals = [r["b_cal"] for r in rows if not r.get("is_relative")]
+    ranks = [r["b_rank"] for r in rows if not r.get("is_relative")]
+    return {"rows": rows, "ece_ref_pp": float(ece_ref) * 100.0,
+            "rel_floor_pp": round(rel, 3),
+            "b_cal_stable": len(set(cals)) == 1,
+            "b_rank_stable": len(set(ranks)) == 1,
+            "b_cal_values": cals, "b_rank_values": ranks}
 
 
 # --------------------------------------------------------------------------- #
@@ -358,6 +567,104 @@ def _self_test() -> list[tuple[str, bool, str]]:
                 bw4["b_upper"] == 3 and bw4["b_fail"] is None
                 and bw3["b_upper"] == 2,
                 f"rank b_upper={bw4['b_upper']} vs cal b_upper={bw3['b_upper']}"))
+
+    # ---- 10. k 扫描：用 FordA TEST 的实测 per_width 复现四段阶梯 ----
+    # 固定向量直接取自 `results/slice_forda_test/slice_table.json` 的 `boundary.per_width`
+    # （2026-12-10 重跑版），所以这条测试同时守「代码能算」与「文档那四段与代码同源」。
+    cal_rows = [{"bits": 8, "z": 0.4856, "measurable": True},
+                {"bits": 6, "z": -0.2167, "measurable": True},
+                {"bits": 5, "z": 0.2100, "measurable": True},
+                {"bits": 4, "z": 0.3275, "measurable": True},
+                {"bits": 3, "z": 9.1233, "measurable": True},
+                {"bits": 2, "z": 15.4264, "measurable": False}]
+    rank_rows = [{"bits": 8, "z": 0.0000, "measurable": True},
+                 {"bits": 6, "z": 0.0000, "measurable": True},
+                 {"bits": 5, "z": 0.8872, "measurable": True},
+                 {"bits": 4, "z": 1.0438, "measurable": True},
+                 {"bits": 3, "z": -0.4341, "measurable": False},
+                 {"bits": 2, "z": -1.0294, "measurable": False}]
+    cmp5 = compare_boundaries(cal_rows, rank_rows)
+    segs = [(r["b_cal"], r["b_rank"], r["db"]) for r in cmp5["regions"]]
+    out.append(("k 扫描：FordA TEST 复现四段（8/5 → 3/5 → 3/4 → 3/删失）",
+                segs == [(8, 5, -3), (3, 5, 2), (3, 4, 1), (3, None, None)],
+                f"{segs}"))
+    out.append(("断点是 z 本身，不是 0.05 网格（0.4856 而非 0.45）",
+                abs(cmp5["regions"][0]["k_hi"] - 0.4856) < 1e-9
+                and abs(cmp5["regions"][1]["k_hi"] - 0.8872) < 1e-9,
+                f"断点={[round(r['k_hi'], 4) for r in cmp5['regions'][:3]]}"))
+    out.append(("Δb<0 只占 6.3%，且成因是 8-bit 擦线（1σ）",
+                abs(cmp5["share_negative"] - 0.0628) < 5e-3
+                and cmp5["regions"][0]["driver_cal"] == 8
+                and cmp5["regions"][0]["z_driver_cal"] < 0.5,
+                f"share<0={cmp5['share_negative']:.1%}, driver=8, "
+                f"z={cmp5['regions'][0]['z_driver_cal']:.3f}"))
+    out.append(("多次变号 -> 触发「不取 k*」规则（sign_changes=2）",
+                cmp5["sign_changes"] == 2,
+                f"sign_changes={cmp5['sign_changes']}, k*={cmp5['k_star']:.4f}"))
+
+    # ---- 11. 阶梯的不变量：k 越大越松，b_fail 必须单调不增 ----
+    curve = boundary_curve(cal_rows)
+    bs = [r["b_fail"] if r["b_fail"] is not None else -np.inf for r in curve]
+    out.append(("阶梯不变量：b_fail(k) 单调不增",
+                all(x >= y for x, y in zip(bs, bs[1:])),
+                f"{curve[0]['b_fail']} -> {curve[-1]['b_fail']}"))
+
+    # ---- 12. 删失侧只能给区间：k=4.0 时 b_rank≤3、b_cal=3 -> Δb≤0 ----
+    last = cmp5["regions"][-1]
+    out.append(("删失侧降级为区间断言：Δb ≤ 0，不写点值",
+                last["db"] is None and last["db_bound"] == 0
+                and "不可判" in last["verdict"],
+                f"Δb_bound={last['db_bound']}, verdict='{last['verdict']}'"))
+    out.append(("k=1.0 落在 +1 段（b_cal=3 / b_rank=4），与 json 的 k=1.0 一致",
+                cmp5["at_k1"]["db"] == 1 and cmp5["at_k1"]["b_cal"] == 3,
+                f"at k=1: {cmp5['at_k1']['verdict']}"))
+
+    # ---- 13. 地板敏感性：稳健侧不动、擦线侧滑动 ----
+    # FordA 的 cal 侧：8/6/5/4-bit 最大 D 只有 0.51pp，任何地板下都不越线 -> b_cal 恒为 3
+    fcal_stable = [{"bits": 8, "d_pp": 0.2827, "se_pp": 0.2910, "measurable": True,
+                    "degenerate": False},
+                   {"bits": 6, "d_pp": -0.1848, "se_pp": 0.4263, "measurable": True,
+                    "degenerate": False},
+                   {"bits": 5, "d_pp": 0.3368, "se_pp": 0.8019, "measurable": True,
+                    "degenerate": False},
+                   {"bits": 4, "d_pp": 0.5115, "se_pp": 0.7809, "measurable": True,
+                    "degenerate": False},
+                   {"bits": 3, "d_pp": 24.8328, "se_pp": 1.3610, "measurable": True,
+                    "degenerate": False},
+                   {"bits": 2, "d_pp": 47.0355, "se_pp": 1.5245, "measurable": False,
+                    "degenerate": True}]
+    frank = [{"bits": 8, "d_pp": 0.0, "se_pp": 0.0915, "measurable": True, "degenerate": False},
+             {"bits": 6, "d_pp": 0.0, "se_pp": 0.1241, "measurable": True, "degenerate": False},
+             {"bits": 5, "d_pp": 0.6629, "se_pp": 0.3736, "measurable": True, "degenerate": False},
+             {"bits": 4, "d_pp": 0.9470, "se_pp": 0.4536, "measurable": True, "degenerate": False},
+             {"bits": 3, "d_pp": -0.9470, "se_pp": 1.0905, "measurable": False, "degenerate": False},
+             {"bits": 2, "d_pp": -1.7045, "se_pp": 0.8360, "measurable": False, "degenerate": True}]
+    fs1 = floor_sweep(fcal_stable, frank, 0.0137)
+    out.append(("地板敏感性：FordA 的 b_cal=3 四种地板一致「稳」",
+                fs1["b_cal_stable"] and set(fs1["b_cal_values"]) == {3},
+                f"{fs1['b_cal_values']}"))
+
+    # ED 的 cal 侧：8-bit D=0.205pp 恰好是 0.2pp 地板的 1.02 倍 -> 0.2 判失效、0.5 起不判
+    ecal = [{"bits": 8, "d_pp": 0.205, "se_pp": 0.066, "measurable": True, "degenerate": False},
+            {"bits": 6, "d_pp": 1.033, "se_pp": 0.112, "measurable": True, "degenerate": False},
+            {"bits": 5, "d_pp": -0.798, "se_pp": 0.135, "measurable": True, "degenerate": False},
+            {"bits": 4, "d_pp": 2.063, "se_pp": 0.232, "measurable": True, "degenerate": False},
+            {"bits": 3, "d_pp": 5.396, "se_pp": 0.396, "measurable": True, "degenerate": False},
+            {"bits": 2, "d_pp": 40.935, "se_pp": 0.616, "measurable": False, "degenerate": True}]
+    erank = [{"bits": 8, "d_pp": 0.032, "se_pp": 0.069, "measurable": True, "degenerate": False},
+             {"bits": 6, "d_pp": 0.000, "se_pp": 0.128, "measurable": True, "degenerate": False},
+             {"bits": 5, "d_pp": 0.097, "se_pp": 0.157, "measurable": True, "degenerate": False},
+             {"bits": 4, "d_pp": -0.130, "se_pp": 0.210, "measurable": True, "degenerate": False},
+             {"bits": 3, "d_pp": -9.368, "se_pp": 0.686, "measurable": False, "degenerate": False},
+             {"bits": 2, "d_pp": 19.417, "se_pp": 0.921, "measurable": False, "degenerate": False}]
+    fs2 = floor_sweep(ecal, erank, 0.1300)
+    out.append(("地板敏感性：ED 的 b_cal 从 8 滑到 4（故不可当结论）",
+                (not fs2["b_cal_stable"]) and fs2["b_cal_values"][0] == 8
+                and fs2["b_cal_values"][-1] == 4,
+                f"{fs2['b_cal_values']}，相对地板={fs2['rel_floor_pp']}pp"))
+    out.append(("地板敏感性：ED 的排序侧四种地板全删失（≤3）",
+                fs2["b_rank_stable"] and set(fs2["b_rank_values"]) == {None},
+                f"{fs2['b_rank_values']}"))
 
     return out
 

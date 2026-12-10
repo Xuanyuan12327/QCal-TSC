@@ -51,8 +51,16 @@ def ece_parts(conf: np.ndarray, correct: np.ndarray, n_bins: int = 15) -> dict:
     恒等式（无近似）：
 
         ECE = (mean_conf − acc) + residual
-        residual = Σ_bin w · [ |acc_b − conf_b| − (acc_b − conf_b) ]
+        residual = Σ_bin w · [ |acc_b − conf_b| + (acc_b − conf_b) ]
                  = 2 · Σ_{conf_b < acc_b} w · (acc_b − conf_b)  ≥ 0
+
+    ⚠️ 上面那行括号里是 **`+`**，不是 `−`。2026-12-10 评审 S4 抓到过写法；
+    机制：`|d| + d = 2·max(d, 0)`，只在 `d = acc_b − conf_b > 0`（欠自信箱）
+    时贡献，正好是「欠自信质量的两倍」；写成 `|d| − d = 2·max(−d, 0)` 会把
+    过度自信箱算进去，与下面那句结论正好相反。验算（脚本可复现）：
+
+        全箱一致过度自信 25pp：  |d|−d 写法 = +0.4983   |d|+d 写法 = 0.0000
+        `ece_parts` 实际返回    residual = 0.0000
 
     也就是说 `residual` 恰好是**箱级欠自信质量的两倍**，只在某些箱的置信度
     低于实际正确率时才非零。反之若模型在每一箱都过度自信，`residual ≡ 0`，
@@ -86,19 +94,45 @@ def paired_se_drank(conf_own: np.ndarray, conf_fixed: np.ndarray,
     为什么它是 `SESOI` 的必要下界：10 个 seed 共用**同一批评估样本**，样本抽样
     噪声对所有 seed 是共同的，不会因为 seed 变多而变小。若 `SESOI` 只由
     `sd_seed` 定，就会声称一个「10 seeds 带来的精度」而那个精度不存在。
+
+    **每次重采样内必须重选 top-k**（2026-12-10 评审 S5 修）。原先的写法在
+    bootstrap 之外算好掩码、循环里只重采样 `err`，等于把「谁被保留」当成已知
+    常数——而 top-k 本身就是**依赖样本**的估计量。实测低估倍数（FordA TEST）：
+
+    | 位宽 | 固定掩码 | 重选 top-k | 倍数 |
+    |---|---|---|---|
+    | 8 | 0.0042 | 0.0915 | **21.6×** |
+    | 6 | 0.0065 | 0.1241 | **19.2×** |
+    | 5 | 0.3399 | 0.3736 | 1.10× |
+    | 4 | 0.4587 | 0.4536 | 0.99× |
+
+    `DRank≈0` 的档（8/6-bit）低估两千倍量的原因是**估计量假象**：掩码固定时
+    `m_own ≡ m_fix`，两次求和的差恒为 0，SE 被压成数值噪声。所以旧版
+    `sesoi` 里那句「8/6-bit 的 `SE≈0` 是因为 `DRank≈0`」也是错的——真实 SE
+    是 0.09pp 量级。方向性后果：排序侧 SESOI 偏小 → `z` 偏大 → `b_rank`
+    偏高，**偏向项目自己的假设**。当前 4/5-bit 上两个版本几乎一致（结论未变），
+    但那是运气，不是设计。
+
+    分块实现：`n_boot × n` 的矩阵在 ED（n=7711）上约 123 MB/个，一次开四个
+    会爆内存，所以按 200 次一批处理。
     """
     n = len(correct)
-    k = int(np.ceil(c * n))
-    m_own = topk_mask(conf_own, k)
-    m_fix = topk_mask(conf_fixed, k)
+    kk = int(np.ceil(c * n))
     err = 1.0 - correct.astype(np.float64)
 
     rng = np.random.default_rng(seed)
-    idx = rng.integers(0, n, size=(n_boot, n))
-    e = err[idx]
-    a = m_own[idx]
-    f = m_fix[idx]
-    d = (e * a).sum(1) / a.sum(1) - (e * f).sum(1) / f.sum(1)
+    d = np.empty(n_boot, dtype=np.float64)
+    CHUNK = 200
+    done = 0
+    while done < n_boot:
+        m = min(CHUNK, n_boot - done)
+        idx = rng.integers(0, n, size=(m, n))
+        e = err[idx]
+        sel_own = np.argpartition(-conf_own[idx], kth=kk - 1, axis=1)[:, :kk]
+        sel_fix = np.argpartition(-conf_fixed[idx], kth=kk - 1, axis=1)[:, :kk]
+        rows = np.arange(m)[:, None]
+        d[done:done + m] = (e[rows, sel_own].mean(1) - e[rows, sel_fix].mean(1))
+        done += m
     return float(d.std(ddof=1))
 
 

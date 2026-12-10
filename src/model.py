@@ -99,7 +99,15 @@ def _make_nontrivial(ch=CH, seed=0):
     return model
 
 
-def selftest(tol=1e-5):
+def _self_test(tol=1e-5) -> list[tuple[str, bool, str]]:
+    """BN 折叠的三条断言。**签名与其余五个模块统一**（返回结果列表）。
+
+    2026-12-10 评审 S3 抓到：这里原本叫 `selftest()`、返回 `bool`，于是
+    `tests/test_selfchecks.py` 的 `MODULES` 里没有它，`run_all.py --verify`
+    走 pytest 时**三条断言被静默跳过**——包括全项目最漂亮的那个负例
+    （丢掉 bias 的折叠必须被同一个 tol 抓住，`max|Δ|=0.37` vs `tol=1e-5`）。
+    「一键验证」给了绿灯，但验的是旧东西。
+    """
     torch.manual_seed(1)
     x = torch.randn(8, 1, LEN)
     model = _make_nontrivial()
@@ -107,19 +115,20 @@ def selftest(tol=1e-5):
     with torch.no_grad():
         ref = model(x)
 
-    ok = []
+    out = []
 
     # 正例：折叠后必须与 eval() 输出一致
     folded = fold_bn(model)
     with torch.no_grad():
         got = folded(x)
     d = (got - ref).abs().max().item()
-    ok.append(("折叠前后 allclose(1e-5)", d < tol, f"max|Δ|={d:.2e}"))
+    out.append(("折叠前后 allclose(1e-5)", d < tol,
+                f"max|Δ|={d:.2e}, 参数={sum(p.numel() for p in model.parameters()):,}"))
 
-    # 结构：每个 conv 都必须有 bias
+    # 结构：每个 conv 都必须有 bias（b_folded 的落点）
     convs_f = [m for m in folded if isinstance(m, nn.Conv1d)]
     has_bias = all(c.bias is not None for c in convs_f)
-    ok.append(("折叠后 conv 全部 bias=True", has_bias,
+    out.append(("折叠后 conv 全部 bias=True", has_bias,
                f"{sum(c.bias is not None for c in convs_f)}/{len(convs_f)}"))
 
     # 负例：故意丢掉 bias 的折叠必须被同一个 tol 抓出来
@@ -127,14 +136,11 @@ def selftest(tol=1e-5):
     with torch.no_grad():
         got_bad = bad(x)
     d_bad = (got_bad - ref).abs().max().item()
-    ok.append(("负例（丢 bias）被同一 tol 抓住", d_bad > tol, f"max|Δ|={d_bad:.2e}"))
+    out.append(("负例（丢 bias）被同一 tol 抓住", d_bad > tol, f"max|Δ|={d_bad:.2e}"))
 
-    print(f"FCN-1D 参数 {sum(p.numel() for p in model.parameters()):,}")
-    for name, passed, info in ok:
-        print(f"  [{'PASS' if passed else 'FAIL'}] {name:28s} {info}")
-
-    return all(p for _, p, _ in ok)
+    return out
 
 
 if __name__ == "__main__":
-    raise SystemExit(0 if selftest() else 1)
+    from _selftest import report
+    raise SystemExit(report(_self_test(), "model"))

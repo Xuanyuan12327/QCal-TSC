@@ -24,6 +24,126 @@
   },
   "boundary": {
     "k": 1.0,
+    "k_scan": {
+      "k_min": 0.25,
+      "k_max": 4.0,
+      "regions": [
+        {
+          "k_lo": 0.25,
+          "k_hi": 0.485634,
+          "k_mid": 0.288765,
+          "b_cal": 8,
+          "b_rank": 5,
+          "b_upper_cal": 2,
+          "b_upper_rank": 3,
+          "db": -3,
+          "db_bound": null,
+          "verdict": "校准先失效",
+          "driver_cal": 8,
+          "z_driver_cal": 0.48563416403484255,
+          "d_driver_cal": 0.2826823610247988,
+          "driver_rank": 5,
+          "z_driver_rank": 0.8871788457744805,
+          "d_driver_rank": 0.6628787878787876,
+          "width": 0.235634,
+          "share": 0.0628
+        },
+        {
+          "k_lo": 0.485634,
+          "k_hi": 0.887179,
+          "k_mid": 0.686407,
+          "b_cal": 3,
+          "b_rank": 5,
+          "b_upper_cal": 2,
+          "b_upper_rank": 3,
+          "db": 2,
+          "db_bound": null,
+          "verdict": "排序先失效",
+          "driver_cal": 3,
+          "z_driver_cal": 9.12325666171843,
+          "d_driver_cal": 24.832810777606383,
+          "driver_rank": 5,
+          "z_driver_rank": 0.8871788457744805,
+          "d_driver_rank": 0.6628787878787876,
+          "width": 0.401545,
+          "share": 0.1071
+        },
+        {
+          "k_lo": 0.887179,
+          "k_hi": 1.043765,
+          "k_mid": 0.965472,
+          "b_cal": 3,
+          "b_rank": 4,
+          "b_upper_cal": 2,
+          "b_upper_rank": 3,
+          "db": 1,
+          "db_bound": null,
+          "verdict": "排序先失效",
+          "driver_cal": 3,
+          "z_driver_cal": 9.12325666171843,
+          "d_driver_cal": 24.832810777606383,
+          "driver_rank": 4,
+          "z_driver_rank": 1.0437646232900075,
+          "d_driver_rank": 0.9469696969696968,
+          "width": 0.156586,
+          "share": 0.0418
+        },
+        {
+          "k_lo": 1.043765,
+          "k_hi": 4.0,
+          "k_mid": 2.521883,
+          "b_cal": 3,
+          "b_rank": null,
+          "b_upper_cal": 2,
+          "b_upper_rank": 3,
+          "db": null,
+          "db_bound": 0,
+          "verdict": "不可判（Δb ≤ 0，零与负不可分）",
+          "driver_cal": 3,
+          "z_driver_cal": 9.12325666171843,
+          "d_driver_cal": 24.832810777606383,
+          "driver_rank": null,
+          "z_driver_rank": null,
+          "d_driver_rank": null,
+          "width": 2.956235,
+          "share": 0.7883
+        }
+      ],
+      "share_positive": 0.1488,
+      "share_negative": 0.0628,
+      "share_undecidable": 0.7883,
+      "sign_changes": 2,
+      "k_star": 1.043765,
+      "breakpoints": [
+        0.25,
+        0.32753,
+        0.485634,
+        0.887179,
+        1.043765,
+        4.0
+      ],
+      "at_k1": {
+        "k_lo": 0.887179,
+        "k_hi": 1.043765,
+        "k_mid": 0.965472,
+        "b_cal": 3,
+        "b_rank": 4,
+        "b_upper_cal": 2,
+        "b_upper_rank": 3,
+        "db": 1,
+        "db_bound": null,
+        "verdict": "排序先失效",
+        "driver_cal": 3,
+        "z_driver_cal": 9.12325666171843,
+        "d_driver_cal": 24.832810777606383,
+        "driver_rank": 4,
+        "z_driver_rank": 1.0437646232900075,
+        "d_driver_rank": 0.9469696969696968,
+        "width": 0.156586,
+        "share": 0.0418
+      },
+      "uses_complete_sd": false
+    },
     "cal": {
       "b_fail": 3,
       "b_deg": 2,
@@ -118,7 +238,7 @@
         {
           "bits": 8,
           "d_pp": 0.0,
-          "se_pp": 0.0042437800872131455,
+          "se_pp": 0.09151975942511194,
           "sesoi_pp": 0.2,
           "z": 0.0,
           "measurable": true,
@@ -128,8 +248,8 @@
         {
           "bits": 6,
           "d_pp": 0.0,
-          "se_pp": 0.006466396827659265,
-          "sesoi_pp": 0.2,
+          "se_pp": 0.12406575142920415,
+          "sesoi_pp": 0.2481315028584083,
           "z": 0.0,
           "measurable": true,
           "degenerate": false,
@@ -138,9 +258,9 @@
         {
           "bits": 5,
           "d_pp": 0.6628787878787876,
-          "se_pp": 0.33993608062548875,
-          "sesoi_pp": 0.6798721612509775,
-          "z": 0.9750050460355345,
+          "se_pp": 0.3735880262677557,
+          "sesoi_pp": 0.7471760525355114,
+          "z": 0.8871788457744805,
           "measurable": true,
           "degenerate": false,
           "failed": false
@@ -148,9 +268,9 @@
         {
           "bits": 4,
           "d_pp": 0.9469696969696968,
-          "se_pp": 0.45870141104911694,
-          "sesoi_pp": 0.9174028220982339,
-          "z": 1.0322288902532903,
+          "se_pp": 0.45363182265403507,
+          "sesoi_pp": 0.9072636453080701,
+          "z": 1.0437646232900075,
           "measurable": true,
           "degenerate": false,
           "failed": true
@@ -158,9 +278,9 @@
         {
           "bits": 3,
           "d_pp": -0.9469696969696961,
-          "se_pp": 1.2618722710744525,
-          "sesoi_pp": 2.523744542148905,
-          "z": -0.3752240692964016,
+          "se_pp": 1.0906509445393222,
+          "sesoi_pp": 2.1813018890786444,
+          "z": -0.4341305078911772,
           "measurable": false,
           "degenerate": false,
           "failed": false
@@ -168,13 +288,69 @@
         {
           "bits": 2,
           "d_pp": -1.704545454545453,
-          "se_pp": 0.8359811646518402,
-          "sesoi_pp": 1.6719623293036805,
-          "z": -1.0194879541666124,
+          "se_pp": 0.8279299007069236,
+          "sesoi_pp": 1.6558598014138473,
+          "z": -1.0294020381979414,
           "measurable": false,
           "degenerate": true,
           "failed": false
         }
+      ]
+    },
+    "floor_sweep": {
+      "rows": [
+        {
+          "floor_pp": 0.2,
+          "b_cal": 3,
+          "b_cal_upper": 2,
+          "b_rank": 4,
+          "b_rank_upper": 3
+        },
+        {
+          "floor_pp": 0.5,
+          "b_cal": 3,
+          "b_cal_upper": 2,
+          "b_rank": 4,
+          "b_rank_upper": 3
+        },
+        {
+          "floor_pp": 1.0,
+          "b_cal": 3,
+          "b_cal_upper": 2,
+          "b_rank": null,
+          "b_rank_upper": 3
+        },
+        {
+          "floor_pp": 2.0,
+          "b_cal": 3,
+          "b_cal_upper": 2,
+          "b_rank": null,
+          "b_rank_upper": 3
+        },
+        {
+          "floor_pp": 0.2,
+          "b_cal": 3,
+          "b_cal_upper": 2,
+          "b_rank": 4,
+          "b_rank_upper": 3,
+          "is_relative": true
+        }
+      ],
+      "ece_ref_pp": 1.372857996911714,
+      "rel_floor_pp": 0.2,
+      "b_cal_stable": true,
+      "b_rank_stable": false,
+      "b_cal_values": [
+        3,
+        3,
+        3,
+        3
+      ],
+      "b_rank_values": [
+        4,
+        4,
+        null,
+        null
       ]
     }
   },
@@ -267,7 +443,7 @@
       "gap_pp": 0.10599501205212913,
       "d_resid_pp": 0.10092977321509622,
       "resid": 0.02531637748082482,
-      "se_rank": 4.243780087213146e-05,
+      "se_rank": 0.0009151975942511193,
       "se_cal": 0.29104455777592014,
       "z_se": 0.0
     },
@@ -309,7 +485,7 @@
       "gap_pp": 0.3032269261100118,
       "d_resid_pp": -0.7152507883129778,
       "resid": 0.018669723380695658,
-      "se_rank": 6.466396827659265e-05,
+      "se_rank": 0.0012406575142920415,
       "se_cal": 0.4262537293252479,
       "z_se": 0.0
     },
@@ -351,9 +527,9 @@
       "gap_pp": 2.039183558839741,
       "d_resid_pp": -3.1417510726235154,
       "resid": 0.006525932658802372,
-      "se_rank": 0.0033993608062548876,
+      "se_rank": 0.0037358802626775572,
       "se_cal": 0.8018913625638958,
-      "z_se": 0.9750050460355344
+      "z_se": 0.8871788457744805
     },
     {
       "bits": 4,
@@ -393,9 +569,9 @@
       "gap_pp": 2.2093794562599856,
       "d_resid_pp": -3.9705920941901893,
       "resid": 0.006570855776468935,
-      "se_rank": 0.0045870141104911695,
+      "se_rank": 0.004536318226540351,
       "se_cal": 0.780865839983994,
-      "z_se": 1.0322288902532903
+      "z_se": 1.0437646232900075
     },
     {
       "bits": 3,
@@ -435,9 +611,9 @@
       "gap_pp": 27.184539744348236,
       "d_resid_pp": -27.048698663711548,
       "resid": 3.221432367961352e-05,
-      "se_rank": 0.012618722710744525,
+      "se_rank": 0.010906509445393222,
       "se_cal": 1.3609619732505118,
-      "z_se": -0.3752240692964016
+      "z_se": -0.4341305078911772
     },
     {
       "bits": 2,
@@ -477,9 +653,9 @@
       "gap_pp": 49.3904442136938,
       "d_resid_pp": -43.03676262046353,
       "resid": 5.9604644719879474e-08,
-      "se_rank": 0.008359811646518403,
+      "se_rank": 0.008279299007069236,
       "se_cal": 1.524516033784281,
-      "z_se": -1.0194879541666122
+      "z_se": -1.0294020381979416
     }
   ]
 }

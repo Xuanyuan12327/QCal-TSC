@@ -1,0 +1,750 @@
+{
+  "regions": [
+    {
+      "k_lo": 0.25,
+      "k_hi": 0.526831,
+      "k_mid": 0.388416,
+      "b_cal": 8,
+      "b_rank": 6,
+      "b_upper_cal": 2,
+      "b_upper_rank": 4,
+      "db": -2,
+      "db_bound": null,
+      "verdict": "校准先失效",
+      "driver_cal": 8,
+      "z_driver_cal": 0.5268311427151396,
+      "d_driver_cal": 0.5401520433796096,
+      "driver_rank": 6,
+      "z_driver_rank": 0.6502230464234706,
+      "d_driver_rank": 0.46189376443418023,
+      "width": 0.276831,
+      "share": 0.0738
+    },
+    {
+      "k_lo": 0.526831,
+      "k_hi": 0.547705,
+      "k_mid": 0.537268,
+      "b_cal": 4,
+      "b_rank": 6,
+      "b_upper_cal": 2,
+      "b_upper_rank": 4,
+      "db": 2,
+      "db_bound": null,
+      "verdict": "排序先失效",
+      "driver_cal": 4,
+      "z_driver_cal": 0.5477045964350771,
+      "d_driver_cal": 1.394112240144374,
+      "driver_rank": 6,
+      "z_driver_rank": 0.6502230464234706,
+      "d_driver_rank": 0.46189376443418023,
+      "width": 0.020874,
+      "share": 0.0056
+    },
+    {
+      "k_lo": 0.547705,
+      "k_hi": 0.650223,
+      "k_mid": 0.598964,
+      "b_cal": 3,
+      "b_rank": 6,
+      "b_upper_cal": 2,
+      "b_upper_rank": 4,
+      "db": 3,
+      "db_bound": null,
+      "verdict": "排序先失效",
+      "driver_cal": 3,
+      "z_driver_cal": 5.656195046265385,
+      "d_driver_cal": 22.931159919819866,
+      "driver_rank": 6,
+      "z_driver_rank": 0.6502230464234706,
+      "d_driver_rank": 0.46189376443418023,
+      "width": 0.102518,
+      "share": 0.0273
+    },
+    {
+      "k_lo": 0.650223,
+      "k_hi": 0.66958,
+      "k_mid": 0.659901,
+      "b_cal": 3,
+      "b_rank": 5,
+      "b_upper_cal": 2,
+      "b_upper_rank": 4,
+      "db": 2,
+      "db_bound": null,
+      "verdict": "排序先失效",
+      "driver_cal": 3,
+      "z_driver_cal": 5.656195046265385,
+      "d_driver_cal": 22.931159919819866,
+      "driver_rank": 5,
+      "z_driver_rank": 0.6695803392177111,
+      "d_driver_rank": 0.6928406466512698,
+      "width": 0.019357,
+      "share": 0.0052
+    },
+    {
+      "k_lo": 0.66958,
+      "k_hi": 4.0,
+      "k_mid": 2.33479,
+      "b_cal": 3,
+      "b_rank": null,
+      "b_upper_cal": 2,
+      "b_upper_rank": 4,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）",
+      "driver_cal": 3,
+      "z_driver_cal": 5.656195046265385,
+      "d_driver_cal": 22.931159919819866,
+      "driver_rank": null,
+      "z_driver_rank": null,
+      "d_driver_rank": null,
+      "width": 3.33042,
+      "share": 0.8881
+    }
+  ],
+  "grid": [
+    {
+      "k": 0.25,
+      "b_cal": 8,
+      "b_rank": 6,
+      "db": -2,
+      "db_bound": null,
+      "verdict": "校准先失效"
+    },
+    {
+      "k": 0.3,
+      "b_cal": 8,
+      "b_rank": 6,
+      "db": -2,
+      "db_bound": null,
+      "verdict": "校准先失效"
+    },
+    {
+      "k": 0.35,
+      "b_cal": 8,
+      "b_rank": 6,
+      "db": -2,
+      "db_bound": null,
+      "verdict": "校准先失效"
+    },
+    {
+      "k": 0.4,
+      "b_cal": 8,
+      "b_rank": 6,
+      "db": -2,
+      "db_bound": null,
+      "verdict": "校准先失效"
+    },
+    {
+      "k": 0.45,
+      "b_cal": 8,
+      "b_rank": 6,
+      "db": -2,
+      "db_bound": null,
+      "verdict": "校准先失效"
+    },
+    {
+      "k": 0.5,
+      "b_cal": 8,
+      "b_rank": 6,
+      "db": -2,
+      "db_bound": null,
+      "verdict": "校准先失效"
+    },
+    {
+      "k": 0.55,
+      "b_cal": 3,
+      "b_rank": 6,
+      "db": 3,
+      "db_bound": null,
+      "verdict": "排序先失效"
+    },
+    {
+      "k": 0.6,
+      "b_cal": 3,
+      "b_rank": 6,
+      "db": 3,
+      "db_bound": null,
+      "verdict": "排序先失效"
+    },
+    {
+      "k": 0.65,
+      "b_cal": 3,
+      "b_rank": 6,
+      "db": 3,
+      "db_bound": null,
+      "verdict": "排序先失效"
+    },
+    {
+      "k": 0.7,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 0.75,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 0.8,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 0.85,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 0.9,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 0.95,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 1.0,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 1.05,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 1.1,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 1.15,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 1.2,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 1.25,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 1.3,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 1.35,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 1.4,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 1.45,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 1.5,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 1.55,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 1.6,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 1.65,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 1.7,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 1.75,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 1.8,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 1.85,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 1.9,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 1.95,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 2.0,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 2.05,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 2.1,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 2.15,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 2.2,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 2.25,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 2.3,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 2.35,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 2.4,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 2.45,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 2.5,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 2.55,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 2.6,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 2.65,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 2.7,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 2.75,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 2.8,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 2.85,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 2.9,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 2.95,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 3.0,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 3.05,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 3.1,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 3.15,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 3.2,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 3.25,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 3.3,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 3.35,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 3.4,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 3.45,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 3.5,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 3.55,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 3.6,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 3.65,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 3.7,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 3.75,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 3.8,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 3.85,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 3.9,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 3.95,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    },
+    {
+      "k": 4.0,
+      "b_cal": 3,
+      "b_rank": null,
+      "db": null,
+      "db_bound": 1,
+      "verdict": "不可判（Δb ≤ 1 > 0）"
+    }
+  ],
+  "k_min": 0.25,
+  "k_max": 4.0,
+  "breakpoints": [
+    0.25,
+    0.526831,
+    0.547705,
+    0.650223,
+    0.66958,
+    4.0
+  ],
+  "share_positive": 0.0381,
+  "share_negative": 0.0738,
+  "share_undecidable": 0.8881,
+  "sign_changes": 2,
+  "k_star": 0.66958,
+  "at_k1": {
+    "k_lo": 0.66958,
+    "k_hi": 4.0,
+    "k_mid": 2.33479,
+    "b_cal": 3,
+    "b_rank": null,
+    "b_upper_cal": 2,
+    "b_upper_rank": 4,
+    "db": null,
+    "db_bound": 1,
+    "verdict": "不可判（Δb ≤ 1 > 0）",
+    "driver_cal": 3,
+    "z_driver_cal": 5.656195046265385,
+    "d_driver_cal": 22.931159919819866,
+    "driver_rank": null,
+    "z_driver_rank": null,
+    "d_driver_rank": null,
+    "width": 3.33042,
+    "share": 0.8881
+  },
+  "uses_complete_sd": false
+}

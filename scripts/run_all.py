@@ -74,7 +74,7 @@ def main() -> None:
     if a.stage in ("onnx", "all"):
         ok &= run([PY, "scripts/run_onnx_int8.py"], "ONNX INT8 闭环")
 
-    print(f"\n产出目录：results/slice/  results/onnx/")
+    print(f"\n产出目录：results/slice_<dataset>[_<split>]/  results/onnx/")
     raise SystemExit(0 if ok else 1)
 
 

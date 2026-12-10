@@ -31,7 +31,8 @@ from metrics import (confidence_gap, ece, ece_parts, nll,             # noqa: E4
 from model import FCN, fold_bn                                  # noqa: E402
 from quant import quantize_per_channel_torch                    # noqa: E402
 from train import _logits_of, _softmax, train_one               # noqa: E402
-from validity import assess_width, width_boundary                # noqa: E402
+from validity import (assess_width, boundary_curve, compare_boundaries,  # noqa: E402
+                      floor_sweep, width_boundary)
 
 WIDTHS = [32, 8, 6, 5, 4, 3, 2]          # 32 = FP32 基线
 OUT = ROOT / "results" / "slice"
@@ -175,11 +176,57 @@ def main() -> None:
         return (f"{bw['b_fail']}" if bw["b_fail"] is not None
                 else f"≤{bw['b_upper']}（删失）")
 
-    print(f"\n[5/6] 边界（k=1.0，SESOI=max(2·sd, 2·SE, 0.2pp) 逐档）")
-    print(f"    校准侧 b_cal = {_fmt(bw_cal)}   排序侧 b_rank = {_fmt(bw_rank)}")
+    # ---- k 扫描：方案 §1.4 明文规定「不报单一 Δb 点值作主结论」----
+    # k=1.0 那一行只是一个采样点，不是结论。主结论的形态是整条 Δb(k) 曲线：
+    # 在 k ∈ [0.25, 4.0] 上「排序先失效」占多少、反向占多少、删失占多少。
+    kcmp = compare_boundaries(bw_cal["per_width"], bw_rank["per_width"])
+
+    print(f"\n[5/6] 边界（SESOI=max(2·sd, 2·SE, 0.2pp) 逐档；sd 层单 seed 缺失）")
+    print(f"    k=1.0:  校准侧 b_cal = {_fmt(bw_cal)}   排序侧 b_rank = {_fmt(bw_rank)}")
     if bw_cal["fail_censored"] and bw_rank["fail_censored"]:
         print("    两侧均为右删失：「全程未越线」只等于「b_fail ≤ b_upper」，"
               "不是「确认安全」")
+
+    print(f"\n    Δb(k) 精确分段（断点 = 两侧 z 本身，不是 0.05 网格）")
+    print(f"    {'k 区间':>19} {'b_cal':>7} {'b_rank':>8} {'Δb':>6}  结论")
+    for reg in kcmp["regions"]:
+        bc = "—" if reg["b_cal"] is None else str(reg["b_cal"])
+        br = "—" if reg["b_rank"] is None else str(reg["b_rank"])
+        db = ("—" if reg["db"] is None else f"{reg['db']:+d}")
+        print(f"    [{reg['k_lo']:.3f},{reg['k_hi']:.3f}) {bc:>7} {br:>8} {db:>6}  "
+              f"{reg['verdict']}（{reg['share']*100:.1f}%）")
+    print(f"    汇总：Δb>0 占 {kcmp['share_positive']*100:.1f}%，Δb<0 占 "
+          f"{kcmp['share_negative']*100:.1f}%，不可判占 "
+          f"{kcmp['share_undecidable']*100:.1f}%，变号 {kcmp['sign_changes']} 次")
+    if kcmp["sign_changes"] >= 2:
+        print("    ⚠ 多次变号 → 按方案判读规则「报整条曲线，不取 k*」，"
+              "主结论不得写成单一 Δb")
+    # ---- 地板敏感性：第三个被扫的参数（k、seed 数之后）----
+    # `b_fail` 取越线的最高位宽，而最高位宽恰是效应最小的那一档，所以地板的
+    # 十分位就能把 b_cal 从 8 推到 4。一个常数决定结论 = 把结论交给阈值。
+    fs = floor_sweep(bw_cal["per_width"], bw_rank["per_width"], rows[0]["ece"])
+
+    def _side(v, up) -> str:
+        return str(v) if v is not None else f"≤{up}"
+
+    print(f"\n    地板敏感性（相关度地板 pp → b_cal / b_rank）")
+    cells = []
+    for x in fs["rows"]:
+        tag = f"相对({x['floor_pp']:.2f})" if x.get("is_relative") else f"{x['floor_pp']:.2f}"
+        cells.append(f"{tag}→{_side(x['b_cal'], x['b_cal_upper'])}/{_side(x['b_rank'], x['b_rank_upper'])}")
+    print("    " + "   ".join(cells))
+    if not fs["b_cal_stable"]:
+        print(f"    ⚠ b_cal 对地板敏感（{fs['b_cal_values']}）——只能报最稳固的那一段，"
+              f"不能把 k=1、floor=0.2 的那个数当结论")
+    if not fs["b_rank_stable"]:
+        print(f"    ⚠ b_rank 对地板敏感（{fs['b_rank_values']}）")
+
+    neg_reg = next((r for r in kcmp["regions"] if r["db"] is not None and r["db"] < 0), None)
+    if neg_reg is not None and neg_reg["driver_cal"] is not None:
+        print(f"    ⚠ 反向段（Δb<0）的成因是 {neg_reg['driver_cal']}-bit 校准侧擦线："
+              f"D={neg_reg['d_driver_cal']:+.2f}pp、z={neg_reg['z_driver_cal']:.3f}，"
+              f"即 {neg_reg['z_driver_cal']:.1f}σ 的效应——"
+              f"不是「校准先坏」，是 1σ 级噪声被压低阈值放大")
     print("\n[6/6] 出图")
     _plot(rows, OUT, a.c, title=f"{a.dataset} seed {a.seed}")
 
@@ -191,6 +238,16 @@ def main() -> None:
                     "testable": {"cal": [r["bits"] for r in rows if r["cal_ok"]],
                                  "rank": [r["bits"] for r in rows if r["rank_ok"]]},
                     "boundary": {"k": 1.0,
+                                 "k_scan": {"k_min": kcmp["k_min"], "k_max": kcmp["k_max"],
+                                            "regions": kcmp["regions"],
+                                            "share_positive": kcmp["share_positive"],
+                                            "share_negative": kcmp["share_negative"],
+                                            "share_undecidable": kcmp["share_undecidable"],
+                                            "sign_changes": kcmp["sign_changes"],
+                                            "k_star": kcmp["k_star"],
+                                            "breakpoints": kcmp["breakpoints"],
+                                            "at_k1": kcmp["at_k1"],
+                                            "uses_complete_sd": kcmp["uses_complete_sd"]},
                                  "cal": {k: bw_cal[k] for k in
                                          ("b_fail", "b_deg", "b_upper", "b_usable",
                                           "fail_censored", "measurable_bits")},
@@ -198,15 +255,20 @@ def main() -> None:
                                           ("b_fail", "b_deg", "b_upper", "b_usable",
                                            "fail_censored", "measurable_bits")},
                                  "per_width": {"cal": bw_cal["per_width"],
-                                               "rank": bw_rank["per_width"]}},
+                                               "rank": bw_rank["per_width"]},
+                                 "floor_sweep": fs},
                     "t_order": tc, "rows": table}, ensure_ascii=False, indent=2),
         encoding="utf-8")
     if a.split == "test":
         log_test_access(a.dataset, a.seed, a.c, len(yte),
-                        [r["bits"] for r in rows if r["rank_ok"]])
+                        [r["bits"] for r in rows if r["rank_ok"]],
+                        purpose="边界 + k 扫描重跑（paired_se_drank 改重选 top-k）")
     np.savez_compressed(OUT / "slice_logits.npz",
                         **{f"logits_{b}": logits[b] for b in WIDTHS}, y=yte)
+    (OUT / "k_scan.json").write_text(
+        json.dumps(kcmp, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"\n    表 -> {OUT/'slice_table.json'}")
+    print(f"    k 扫描 -> {OUT/'k_scan.json'}")
     print(f"    图 -> {OUT/'slice.png'}")
     print(f"    logits -> {OUT/'slice_logits.npz'}")
 
@@ -221,8 +283,17 @@ def _split_key(split: str) -> str:
     return "te" if split == "test" else split
 
 
-def log_test_access(dataset: str, seed: int, c: float, n: int, rank_ok: list) -> None:
-    """每次读 TEST 必须留痕（方案 §3.3）。"""
+def log_test_access(dataset: str, seed: int, c: float, n: int, rank_ok: list,
+                    purpose: str = "run_slice 全链路") -> None:
+    """每次读 TEST 必须留痕（方案 §3.3）。
+
+    2026-12-10 评审 S8 修两处：
+      ① 原先 `open("a")` 直接追加到文件末尾，而文件末尾是「偏差声明」正文，
+         于是两行记录脱离表格、渲染成正文（纪律写在文件里，记录却不在表里）。
+         改成**插到表格最后一行之后**。
+      ② 时间只到分钟 + 「目的」写死，同分钟跑两次会得到两行完全相同的记录，
+         无法区分差在哪。时间精确到秒，`purpose` 变成形参。
+    """
     from datetime import datetime
     p = ROOT / "results" / "test_access_log.md"
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -230,9 +301,16 @@ def log_test_access(dataset: str, seed: int, c: float, n: int, rank_ok: list) ->
             "|---|---|---|---|---|---|---|---|\n")
     if not p.exists():
         p.write_text("# TEST 访问日志\n\n" + head, encoding="utf-8")
-    ts = datetime.now().strftime("%Y-%m-%d %H:%M")
-    with p.open("a", encoding="utf-8") as f:
-        f.write(f"| {ts} | {dataset} | {seed} | {c} | {n} | {rank_ok} | run_slice 全链路 | 是 |\n")
+
+    ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    row = (f"| {ts} | {dataset} | {seed} | {c} | {n} | {rank_ok} | {purpose} | 是 |")
+    lines = p.read_text(encoding="utf-8").splitlines()
+    last = max((i for i, ln in enumerate(lines) if ln.startswith("|")), default=None)
+    if last is None:
+        lines.extend(head.splitlines())
+        last = len(lines) - 1
+    lines.insert(last + 1, row)
+    p.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def t_order_check(model, d: dict, k: int, c: float, split: str = "val") -> dict:
