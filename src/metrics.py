@@ -45,6 +45,63 @@ def ece(conf: np.ndarray, correct: np.ndarray, n_bins: int = 15) -> float:
     return total
 
 
+def ece_parts(conf: np.ndarray, correct: np.ndarray, n_bins: int = 15) -> dict:
+    """把 ECE 拆成两片：`基线差距 (mean_conf − acc)` 与 `箱级残余 residual`。
+
+    恒等式（无近似）：
+
+        ECE = (mean_conf − acc) + residual
+        residual = Σ_bin w · [ |acc_b − conf_b| − (acc_b − conf_b) ]
+                 = 2 · Σ_{conf_b < acc_b} w · (acc_b − conf_b)  ≥ 0
+
+    也就是说 `residual` 恰好是**箱级欠自信质量的两倍**，只在某些箱的置信度
+    低于实际正确率时才非零。反之若模型在每一箱都过度自信，`residual ≡ 0`，
+    于是 `ECE = mean_conf − acc` 精确成立——**ECE 退化成「置信度与准确率之差」
+    这一个一阶量，不再携带任何箱级形状信息**。
+
+    为什么必须报这个分解（2026-12-10 实测）：
+      FordA 3-bit：`DCal = 24.83pp`，其中 `−ΔAcc = 24.70pp` 占 **99.45%**；
+      ElectricDevices：`residual` 在 32/8/6/5/4/3-bit 上**逐档精确为 0**
+      （唯一非零是 2-bit 的 5.3pp），即它的 `DCal` 在全部可测位宽上同样只是
+      `−ΔAcc + Δmean_conf`。所以「ECE 变差」在这两个数据集上都不是独立的
+      校准证据，除非残余项本身够大。
+
+    用途：`DCal` 仍是主终点（§1.3 ① 只用 raw 概率），但**报告必须并列分解**，
+    否则「校准在 4-bit 撑住了」这句话会把准确率崩塌读成校准耐用。
+    """
+    n = len(conf)
+    acc = float(correct.mean())
+    mc = float(conf.mean())
+    gap = mc - acc
+    e = ece(conf, correct, n_bins=n_bins)
+    return {"ece": e, "mean_conf": mc, "acc": acc, "gap": gap,
+            "residual": e - gap, "gap_share": (gap / e) if e > 1e-12 else float("nan")}
+
+
+def paired_se_drank(conf_own: np.ndarray, conf_fixed: np.ndarray,
+                    correct: np.ndarray, c: float,
+                    n_boot: int = 2000, seed: int = 0) -> float:
+    """`DRank` 的 paired bootstrap 标准误——**seed 平均压不下去的那部分噪声**。
+
+    为什么它是 `SESOI` 的必要下界：10 个 seed 共用**同一批评估样本**，样本抽样
+    噪声对所有 seed 是共同的，不会因为 seed 变多而变小。若 `SESOI` 只由
+    `sd_seed` 定，就会声称一个「10 seeds 带来的精度」而那个精度不存在。
+    """
+    n = len(correct)
+    k = int(np.ceil(c * n))
+    m_own = topk_mask(conf_own, k)
+    m_fix = topk_mask(conf_fixed, k)
+    err = 1.0 - correct.astype(np.float64)
+
+    rng = np.random.default_rng(seed)
+    idx = rng.integers(0, n, size=(n_boot, n))
+    e = err[idx]
+    a = m_own[idx]
+    f = m_fix[idx]
+    d = (e * a).sum(1) / a.sum(1) - (e * f).sum(1) / f.sum(1)
+    return float(d.std(ddof=1))
+
+
 def nll(probs: np.ndarray, y: np.ndarray, eps: float = 1e-12) -> float:
     p = np.clip(probs[np.arange(len(y)), y], eps, 1.0)
     return float(-np.log(p).mean())
@@ -252,6 +309,22 @@ def _self_test() -> None:
                 buggy["drank"] == 0.0,
                 "这正是检出路径必须写 14/16、不能写 15 的原因"))
 
+    # ---- 7b. ECE 分解：每箱都过度自信 -> residual == 0（ECE 就是 mean_conf − acc）----
+    conf_oc = rng.uniform(0.6, 1.0, 4000)
+    corr_oc = (rng.random(4000) < conf_oc - 0.25).astype(np.float64)   # 每箱都低 25pp
+    pt = ece_parts(conf_oc, corr_oc)
+    out.append(("每箱同等过度自信 -> residual≈0",
+                abs(pt["residual"]) < 0.02 and abs(pt["ece"] - pt["gap"]) < 0.02,
+                f"ECE={pt['ece']:.4f}, gap={pt['gap']:.4f}, resid={pt['residual']:+.4f}"))
+
+    # 负例：构造一块欠自信的样本，residual 必须明显 > 0（否则分解是假的）
+    conf_mix = np.concatenate([conf_oc[:3000], np.full(1000, 0.55)])
+    corr_mix = np.concatenate([corr_oc[:3000], np.ones(1000)])
+    pm = ece_parts(conf_mix, corr_mix)
+    out.append(("负例：存在欠自信箱时 residual > 0",
+                pm["residual"] > 0.05,
+                f"ECE={pm['ece']:.4f}, resid={pm['residual']:+.4f}"))
+
     # ---- 8. selective_gain 在完美排序下应很大、在随机排序下接近 0 ----
     n2 = 2000
     correct2 = (rng.random(n2) < 0.9).astype(np.float64)
@@ -285,6 +358,16 @@ def _self_test() -> None:
     out.append(("负例：不固定时解不唯一（同 NLL 不同 delta）",
                 same_loss and diff_sol,
                 f"NLL {a.fun:.6f}/{b.fun:.6f}, max|Δdelta|={np.abs(a.x - b.x).max():.2f}"))
+
+    # ---- 9b. paired_se_drank：与排序完全一致时为 0，随机排序下为正 ----
+    n3 = 1200
+    corr3 = (rng.random(n3) < 0.9).astype(np.float64)
+    cf = np.where(corr3 > 0, rng.uniform(0.85, 1.0, n3), rng.uniform(0.5, 0.8, n3))
+    se_same = paired_se_drank(cf, cf, corr3, 0.8, n_boot=300)
+    se_rand = paired_se_drank(rng.uniform(0, 1, n3), cf, corr3, 0.8, n_boot=300)
+    out.append(("paired SE：同一排序 ==0，打乱后 >0",
+                se_same == 0.0 and se_rand > 0.0,
+                f"same={se_same:.2e}, rand={se_rand*100:.2f}pp"))
 
     print("metrics.py 自检")
     for name, passed, info in out:

@@ -25,8 +25,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from data import load_dataset                                   # noqa: E402
-from metrics import (confidence_gap, ece, fit_debias_intercepts,  # noqa: E402
-                     apply_debias, nll, risk_own_risk_fixed, top_label_conf)
+from metrics import (confidence_gap, ece, ece_parts, nll,             # noqa: E402
+                     paired_se_drank, risk_own_risk_fixed, top_label_conf)
 from model import FCN, fold_bn                                  # noqa: E402
 from quant import quantize_per_channel_torch                    # noqa: E402
 from train import _logits_of, _softmax, train_one               # noqa: E402
@@ -121,8 +121,9 @@ def main() -> None:
 
     conf_fix = rows[0]["conf"]                    # FP32 的排序，对所有位宽是同一批
     corr_fix = rows[0]["correct"] > 0.5
-    print(f"    {'bit':>4} {'acc':>7} {'ECE':>7} {'DCal':>7} {'DRank':>7} {'gain':>7} "
-          f"{'ΔAcc':>7} {'J误':>5} {'校准':>4} {'排序':>4}  理由")
+    print(f"    {'bit':>4} {'acc':>7} {'ECE':>7} {'DCal':>7} {'-ΔAcc':>7} {'Δmean':>7} "
+          f"{'Δresid':>7} {'DRank':>7} {'SE':>6} {'D/SE':>5} {'gain':>7} {'ΔAcc':>7} "
+          f"{'校准':>4} {'排序':>4}  理由")
     for r in rows:
         rr = risk_own_risk_fixed(r["conf"], conf_fix, r["correct"], a.c)
         r.update(rr)                     # gain_own 必须在判退化之前就位
@@ -130,9 +131,19 @@ def main() -> None:
                           conf_fix, yte, K, r["gain_own"])
         r.update(aw)
         r["dcal"] = (r["ece"] - rows[0]["ece"]) * 100
+        # ECE 三分解：DCal = -ΔAcc + Δmean_conf + Δresidual（恒等式，误差 <1e-12）
+        r["d_acc_pp"] = -r["d_acc"] * 100
+        r["d_meanconf_pp"] = r["gap_pp"] = (r["gap"] - rows[0]["gap"]) * 100
+        r["d_resid_pp"] = r["dcal"] - r["d_acc_pp"] - r["d_meanconf_pp"]
+        r["resid"] = r["ece"] - r["gap"]
+        # 排序侧分辨率：paired SE 是 seed 平均压不下去的那部分噪声
+        r["se_rank"] = paired_se_drank(r["conf"], conf_fix, r["correct"], a.c)
+        r["z_se"] = (r["drank"] / (2 * r["se_rank"])) if r["se_rank"] > 0 else float("nan")
         print(f"    {r['bits']:>4} {r['acc']*100:6.2f}% {r['ece']*100:6.2f}% "
-              f"{r['dcal']:+6.2f} {r['drank']*100:+6.2f} {r['gain_own']*100:+6.2f} "
-              f"{r['d_acc']*100:+6.2f} {r['err_jaccard']:5.2f} "
+              f"{r['dcal']:+6.2f} {r['d_acc_pp']:+6.2f} {r['d_meanconf_pp']:+6.2f} "
+              f"{r['d_resid_pp']:+6.2f} {r['drank']*100:+6.2f} "
+              f"{r['se_rank']*100:6.2f} {r['z_se']:5.2f} "
+              f"{r['gain_own']*100:+6.2f} {r['d_acc']*100:+6.2f} "
               f"{'ok' if r['cal_ok'] else '删失':>4} {'ok' if r['rank_ok'] else '删失':>4}"
               f"  {r['deg_reason'] or r['censor_reason']}")
 

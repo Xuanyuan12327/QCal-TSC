@@ -56,7 +56,14 @@ def _softmax(z: np.ndarray) -> np.ndarray:
 
 
 def train_one(data: dict, seed: int = 0, cfg: dict | None = None,
-              verbose: bool = True) -> tuple[nn.Module, dict]:
+              verbose: bool = True, ckpt_dir: Path | None = None
+              ) -> tuple[nn.Module, dict]:
+    """`ckpt_dir=None` 时写生产目录；**自检必须传临时目录**。
+
+    2026-12-10 踩过：`_self_test` 用 12 epoch 跑一遍，直接把 200 epoch 的
+    `forda_s0.pt` 覆盖成 12 epoch 版本，而后来所有分析都从那个文件读权重。
+    测试污染生产状态是比算错更坏的错——它不改数字，只改「下次读到的数字」。
+    """
     from model import FCN
 
     c = {**CFG, **(cfg or {})}
@@ -118,12 +125,13 @@ def train_one(data: dict, seed: int = 0, cfg: dict | None = None,
     hist["best_val_acc"] = best["acc"]
     hist["seconds"] = time.time() - t0
 
-    CKPT_DIR.mkdir(parents=True, exist_ok=True)
+    out_dir = Path(ckpt_dir) if ckpt_dir is not None else CKPT_DIR
+    out_dir.mkdir(parents=True, exist_ok=True)
     tag = data.get("name", "forda")
     torch.save({"state_dict": model.state_dict(), "cfg": c, "seed": seed, "dataset": tag,
                 "hist": {k: v for k, v in hist.items() if isinstance(v, list)} | {
                     "best_epoch": best["epoch"], "best_val_acc": best["acc"]}},
-               CKPT_DIR / f"{tag}_s{seed}.pt")
+               out_dir / f"{tag}_s{seed}.pt")
     return model, hist
 
 
@@ -131,13 +139,16 @@ def _self_test() -> None:
     """小规模冒烟测试：30 个 epoch 内必须把 val 准确率拉到明显高于随机。"""
     from data import load_forda
 
+    import tempfile
     d = load_forda(verbose=False)
-    model, h = train_one(d, seed=0, cfg={"max_epochs": 12, "patience": 20}, verbose=False)
+    tmp = Path(tempfile.mkdtemp(prefix="qcal_selftest_"))
+    model, h = train_one(d, seed=0, cfg={"max_epochs": 12, "patience": 20},
+                         verbose=False, ckpt_dir=tmp)
     ok = []
     ok.append(("val 准确率 > 0.70（12 ep 冒烟）", h["best_val_acc"] > 0.70,
                f"best_val_acc={h['best_val_acc']:.4f} @ep{h['best_epoch']}"))
     ok.append(("val NLL 有限", np.isfinite(h["best_val_nll"]), f"{h['best_val_nll']:.4f}"))
-    ck = CKPT_DIR / "forda_s0.pt"
+    ck = tmp / "forda_s0.pt"   # 只在临时目录里找，绝不碰生产文件
     ok.append(("checkpoint 落盘", ck.exists(), f"{ck.stat().st_size//1024} KB" if ck.exists() else "缺失"))
 
     # 重载后必须给出完全相同的 logits（这是「checkpoint 能用」的定义）
