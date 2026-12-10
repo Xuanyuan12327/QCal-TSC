@@ -16,11 +16,12 @@
 
 | 量 | 结果 | 口径 |
 |---|---|---|
-| 模型体积 | **1044 KB → 271 KB（25.9%）** | FP32 ONNX → QOperator INT8；理论下限 25%，多出 0.9% 是 scale/zero_point |
+| 模型体积 | **1044 KB → 271 KB（25.9%）** | FP32 ONNX → QOperator INT8（`per_channel=True`、激活 QUInt8，**W8A8 静态**）；理论下限 25%，多出 0.9% 是 scale/zero_point |
 | CPU 延迟 | **0.46 ms → 0.14 ms（3.3×）** | 同一 onnxruntime CPU EP，batch=1，p50 |
 | 可靠性代价 | ECE **1.37% → 1.55%**，`DRank` **0 → +0.19pp** | INT8（W8A8）vs FP32 |
 
-顺带回答一个模拟做不出来的问题：**纯 weight-only 8-bit 模拟与真 INT8（含激活量化）差多少** —— ECE 差 0.11pp、`DRank` 差 0.19pp。8-bit 上激活量化的额外代价基本可忽略。
+顺带回答一个模拟做不出来的问题：**纯 weight-only 8-bit 模拟与真 INT8 差多少** —— ECE 差 0.11pp、`DRank` 差 0.19pp。8-bit 上激活量化的额外代价基本可忽略。
+> 口径注意：这一列是**含激活量化的 W8A8 静态量化**，与主线（weight-only QDQ）不是同一个方案，只能并列成「部署对照」，不能并列成「同一件事的真实版本」。
 
 ## 两个指标，量级差 26 倍
 
