@@ -383,15 +383,83 @@ def compare_boundaries(per_width_cal: list[dict], per_width_rank: list[dict],
     changes = sum(1 for a, b in zip(cls, cls[1:]) if a != b)
 
     at_one = next((reg for reg in regions if reg["k_lo"] <= 1.0 < reg["k_hi"]), None)
+
+    # ---- `k*` 只在符号稳定时才配叫 `k*`（2026-12-10 评审 S2）----
+    # 方案 §1.4 明文：「Δb(k) 多次变号 → 报整条曲线，不取 k*」。旧实现照样返回
+    # `k_star`，于是输出同时含「sign_changes=2」与「k_star=1.0438」，规则与实现冲突。
+    # 另外 `k*` 从来不是「两条阶梯线的交点」，它等于**越线那一侧的驱动档的 z**
+    # （FordA：k*=z_rank(4)=1.0438），即单侧量，不能读成「两侧界限的交点」。
+    pos_edge = max(reg["k_hi"] for reg in pos_regs) if pos_regs else None
+    k_star = pos_edge if (changes < 2 and pos_edge is not None) else None
+
+    # ---- 主结论的资格线：`k=1` 所在区间占满 20% 吗（评审 S3）----
+    if at_one is None:
+        grade, conclusion = "越界", "k=1 不在任何区间内"
+    else:
+        sh = at_one["share"]
+        if sh < SHARE_MIN_FOR_CONCLUSION:
+            grade = "阈值依赖"
+            conclusion = (f"阈值依赖：k=1 所在区间只占 {sh*100:.1f}%（<"
+                          f"{SHARE_MIN_FOR_CONCLUSION*100:.0f}%），"
+                          f"不作主结论，只报整条曲线")
+        elif at_one["db"] is None:
+            grade = "不可判"
+            conclusion = (f"不可判：k=1 所在区间占 {sh*100:.1f}%，"
+                          f"该侧右删失，只能报界 {at_one['db_bound']:+d}" if
+                          at_one["db_bound"] is not None else
+                          f"不可判：k=1 所在区间占 {sh*100:.1f}%")
+        else:
+            grade = "主结论"
+            conclusion = (f"{at_one['verdict']}（k=1 所在区间占 {sh*100:.1f}%）")
+
     return {"regions": regions, "grid": grid,
             "k_min": kmin, "k_max": kmax, "breakpoints": edges,
             "share_positive": round(pos / span, 4),
             "share_negative": round(neg / span, 4),
             "share_undecidable": round(1.0 - pos / span - neg / span, 4),
             "sign_changes": changes,
-            "k_star": (max(reg["k_hi"] for reg in pos_regs) if pos_regs else None),
+            "k_star": k_star,
+            "k_star_positive_edge": pos_edge,
+            "k_star_suppressed": k_star is None and pos_edge is not None,
+            "k_star_note": ("多次变号，按方案规则不取 k*；pos_edge 只是排序侧"
+                            "驱动档的 z（单侧量），不是两侧交点"
+                            if k_star is None else
+                            "符号稳定，k* 可用；它等于驱动档的 z，不是两侧交点"),
             "at_k1": at_one,
+            "conclusion_grade": grade,
+            "conclusion": conclusion,
             "uses_complete_sd": False}
+
+
+# 信号 5（可选判据，默认**不**启用）：ECE 是不是准确率的镜像。
+# `|DCal − |ΔAcc||` 小说明 ECE 的位移全部由准确率崩塌解释（`residual≈0` 时它是恒等式），
+# `|ΔAcc| ≥ 10pp` 保证「崩塌」这个前提成立。FordA 3-bit 命中（0.14 / 24.70），
+# ED 3-bit 不命中（1.16 / 6.56 < 10）——两个数据集自动分流。
+MIRROR_GAP_PP = 2.0
+MIRROR_MIN_DACC_PP = 10.0
+
+# 「主结论」所需的 `k` 轴占比。低于它只能是「阈值依赖」，不能是结论。
+# 为什么是 0.20：`k` 的声明区间 `[0.25, 4.0]` 里 20% 是 0.75，已经宽到
+# 可以容纳「阈值差一倍」，比它更窄的区间不叫稳健。
+SHARE_MIN_FOR_CONCLUSION = 0.20
+
+
+def mirror_of_accuracy(dcal_pp: float, dacc_pp: float,
+                       gap_pp: float = MIRROR_GAP_PP,
+                       min_dacc_pp: float = MIRROR_MIN_DACC_PP) -> bool:
+    """信号 5：这一档的 `DCal` 是否只是 `|ΔAcc|` 的镜像。
+
+    **默认不启用**，只作为「判据切换」的第二种约定算了报出来。理由：
+    温度缩放的读数是它没被删掉的直接证据——FordA 3-bit 拟出 `T=5.32`，
+    剔掉这个标量后 ECE 仍有 15.59%，对 FP32 的 2.99% 是 +12.6pp。所以
+    「ECE 位移由准确率崩塌解释」不等于「ECE 不含校准信息」。
+
+    但它确实成立的部分必须承认：`residual≡0` 时 `DCal = −ΔAcc + Δmean_conf`
+    是**恒等式**，此时 `DCal` 作为「校准证据」是重复计数。所以正确做法是
+    **两种约定都算**，让结论的形态差变成可见的产物，而不是二选一。
+    """
+    return (abs(float(dcal_pp) - abs(float(dacc_pp))) <= gap_pp
+            and abs(float(dacc_pp)) >= min_dacc_pp)
 
 
 def floor_sweep(per_width_cal: list[dict], per_width_rank: list[dict],
@@ -532,11 +600,19 @@ def _self_test() -> list[tuple[str, bool, str]]:
                 bw["b_fail"] == 4 and z[4] > 1.0 > z[5],
                 f"z(5)={z[5]:.3f}, z(4)={z[4]:.3f} -> b_fail={bw['b_fail']}"))
 
-    # 反例：把三层压成 `median_b(2×SE)` 会把 5-bit 也判失效——这正是不能 median 的理由
-    med_floor = max(DEFAULT_FLOOR_PP, float(np.median([2 * s for s in se_pp])))
-    out.append(("反例：median 地板让 5-bit 也越线（故必须逐档 max）",
-                0.66 / med_floor > 1.0,
-                f"median 地板={med_floor:.3f}pp -> z(5-bit)={0.66 / med_floor:.2f}"))
+    # 反例（纯合成，不含任何实测值）：median 地板会把「SE 大的那一档」判失效，
+    # 逐档 max 不会。这正是不能跨档取中位数的理由，与数据结论无关。
+    #   se = [0.01, 0.01, 0.01, 0.46]  -> median(2·se)=0.02 -> floor=0.2
+    #   同一档 d=0.5：median 版 z=2.5（判失效），逐档版 SESOI=0.92 -> z=0.54（不判）
+    synth_bits, synth_se = [8, 6, 5, 4], [0.01, 0.01, 0.01, 0.46]
+    synth_d = [0.0, 0.0, 0.0, 0.5]
+    per_ok = {r["bits"]: r["z"] for r in width_boundary(
+        synth_bits, synth_d, synth_se, [True] * 4, [False] * 4)["per_width"]}
+    med_floor = max(DEFAULT_FLOOR_PP, float(np.median([2 * x for x in synth_se])))
+    out.append(("反例（合成）：median 地板把 4-bit 判失效，逐档 max 不会",
+                (0.5 / med_floor > 1.0) and per_ok[4] < 1.0,
+                f"median 地板={med_floor:.2f}pp -> z={0.5 / med_floor:.2f}；"
+                f"逐档 z={per_ok[4]:.2f}"))
 
     # ---- 7. 右删失：全未越线时 b_fail 是 None，不是 −∞ ----
     bw2 = width_boundary(bits, [0.0, 0.0, 0.0, 0.5], [0.0, 0.0, 0.2, 0.3], meas, deg)
@@ -598,9 +674,16 @@ def _self_test() -> list[tuple[str, bool, str]]:
                 and cmp5["regions"][0]["z_driver_cal"] < 0.5,
                 f"share<0={cmp5['share_negative']:.1%}, driver=8, "
                 f"z={cmp5['regions'][0]['z_driver_cal']:.3f}"))
-    out.append(("多次变号 -> 触发「不取 k*」规则（sign_changes=2）",
-                cmp5["sign_changes"] == 2,
-                f"sign_changes={cmp5['sign_changes']}, k*={cmp5['k_star']:.4f}"))
+    out.append(("多次变号 -> k_star 被抑制（不是照样输出）",
+                cmp5["sign_changes"] == 2 and cmp5["k_star"] is None
+                and cmp5["k_star_suppressed"]
+                and abs(cmp5["k_star_positive_edge"] - 1.0438) < 1e-3,
+                f"sign={cmp5['sign_changes']}, k*=None, pos_edge="
+                f"{cmp5['k_star_positive_edge']:.4f}（= z_rank(4)，单侧量）"))
+    out.append(("主结论资格线：4.2% < 20% -> 「阈值依赖」",
+                cmp5["conclusion_grade"] == "阈值依赖"
+                and cmp5["at_k1"]["share"] < SHARE_MIN_FOR_CONCLUSION,
+                f"share={cmp5['at_k1']['share']:.1%} -> {cmp5['conclusion']}"))
 
     # ---- 11. 阶梯的不变量：k 越大越松，b_fail 必须单调不增 ----
     curve = boundary_curve(cal_rows)

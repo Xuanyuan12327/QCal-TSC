@@ -124,3 +124,88 @@ def test_degenerate_widths_stay_out_of_the_measurable_set():
     assert bw["b_deg"] == 2
     assert bw["b_usable"] == 4          # max(b_fail, b_deg)
     assert bw["measurable_bits"] == [8, 6, 5, 4, 3]
+
+
+# --------------------------------------------------------------------------- #
+# k 扫描 / 判据切换的契约（2026-12-10 评审 S2/S3/S5 逼出来的三条）
+# --------------------------------------------------------------------------- #
+
+
+def _rows(pairs, measurable=None):
+    """(bits, d_pp, se_pp) -> per_width 形状的列表（`width_boundary` 的输出接口）。"""
+    out = []
+    for i, (b, d, se) in enumerate(pairs):
+        out.append({"bits": b, "d_pp": d, "se_pp": se, "z": d / max(se * 2, 0.2),
+                    "sesoi_pp": max(se * 2, 0.2),
+                    "measurable": True if measurable is None else measurable[i],
+                    "degenerate": False})
+    return out
+
+
+def test_k_star_is_none_when_it_changes_sign_twice():
+    """多次变号时 `k_star` 必须是 `None`，不能照样返回一个数。
+
+    旧实现的 bug：输出里同时有 `sign_changes=2` 和 `k_star=1.0438`——
+    规则（方案 §1.4「不取 k*」）与实现直接冲突，而读者只看得见那个数。
+    """
+    from validity import compare_boundaries
+
+    # cal 侧一个 8-bit 的大 z（低 k 时越线）+ 3-bit 的更大 z；rank 侧一个 4-bit 的 z
+    cal = _rows([(8, 0.5, 0.5), (6, 0.0, 0.4), (5, 0.0, 0.4), (4, 0.0, 0.4), (3, 20.0, 1.0)])
+    rank = _rows([(8, 0.0, 0.5), (6, 0.0, 0.4), (5, 0.0, 0.4), (4, 1.0, 0.45), (3, -1.0, 1.0)],
+                 measurable=[True, True, True, True, False])
+    cmp5 = compare_boundaries(cal, rank)
+    assert cmp5["sign_changes"] >= 2
+    assert cmp5["k_star"] is None
+    assert cmp5["k_star_positive_edge"] is not None      # 留作备查，但不能叫 k*
+    assert cmp5["k_star_suppressed"] is True
+
+
+def test_k_star_is_kept_when_sign_is_stable():
+    """符号稳定时才配叫 `k*`——否则上一条会退化成「永远返回 None」。"""
+    from validity import compare_boundaries
+
+    cal = _rows([(8, 0.0, 0.5), (6, 0.0, 0.4), (5, 0.0, 0.4), (4, 0.0, 0.4), (3, 20.0, 1.0)])
+    rank = _rows([(8, 0.0, 0.5), (6, 0.0, 0.4), (5, 0.0, 0.4), (4, 1.0, 0.45), (3, -1.0, 1.0)],
+                 measurable=[True, True, True, True, False])
+    cmp5 = compare_boundaries(cal, rank)
+    assert cmp5["sign_changes"] < 2
+    assert cmp5["k_star"] is not None
+
+
+def test_narrow_window_is_downgraded_not_a_conclusion():
+    """`k=1` 所在区间占不到 20% 时，结论必须降级为「阈值依赖」。
+
+    这条挡的是「4.18% 的轴段被写成核心结论」——一个可能撑不住的点估计
+    被当成发现，比算错更难被发现，因为它长得像好消息。
+    """
+    from validity import SHARE_MIN_FOR_CONCLUSION, compare_boundaries
+
+    # 区间端点就是 z 本身：把两侧的 z 顶到 1.0 附近，区间自然变窄
+    # rank 5-bit z=0.98、4-bit z=1.04 -> 「+1」段只有 [0.98, 1.04)
+    cal = [{"bits": 8, "z": 0.10, "measurable": True},
+           {"bits": 6, "z": 0.0, "measurable": True},
+           {"bits": 5, "z": 0.0, "measurable": True},
+           {"bits": 4, "z": 0.20, "measurable": True},
+           {"bits": 3, "z": 20.0, "measurable": True}]
+    rank = [{"bits": 8, "z": 0.0, "measurable": True},
+            {"bits": 6, "z": 0.0, "measurable": True},
+            {"bits": 5, "z": 0.98, "measurable": True},
+            {"bits": 4, "z": 1.04, "measurable": True},
+            {"bits": 3, "z": -1.0, "measurable": False}]
+    cmp5 = compare_boundaries(cal, rank)
+    assert cmp5["at_k1"]["share"] < SHARE_MIN_FOR_CONCLUSION
+    assert cmp5["conclusion_grade"] == "阈值依赖"
+
+
+def test_mirror_rule_splits_the_two_datasets():
+    """信号 5 必须在 FordA 3-bit 命中、在 ED 3-bit 不命中。
+
+    这是「一个删失决定控制三种结论」的守门人：若它把 ED 也命中，
+    ED 唯一能硬说的 3-bit 校准退化就没了。
+    """
+    from validity import mirror_of_accuracy
+
+    assert mirror_of_accuracy(24.83, 24.70)          # FordA 3-bit
+    assert not mirror_of_accuracy(5.40, 6.56)        # ED 3-bit（|ΔAcc| 不够 10pp）
+    assert not mirror_of_accuracy(0.51, 2.27)        # FordA 4-bit（崩塌程度不够）

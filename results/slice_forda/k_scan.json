@@ -725,7 +725,10 @@
   "share_negative": 0.0738,
   "share_undecidable": 0.8881,
   "sign_changes": 2,
-  "k_star": 0.66958,
+  "k_star": null,
+  "k_star_positive_edge": 0.66958,
+  "k_star_suppressed": true,
+  "k_star_note": "多次变号，按方案规则不取 k*；pos_edge 只是排序侧驱动档的 z（单侧量），不是两侧交点",
   "at_k1": {
     "k_lo": 0.66958,
     "k_hi": 4.0,
@@ -746,5 +749,7 @@
     "width": 3.33042,
     "share": 0.8881
   },
+  "conclusion_grade": "不可判",
+  "conclusion": "不可判：k=1 所在区间占 88.8%，该侧右删失，只能报界 +1",
   "uses_complete_sd": false
 }

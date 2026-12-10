@@ -705,7 +705,10 @@
   "share_negative": 0.0628,
   "share_undecidable": 0.7883,
   "sign_changes": 2,
-  "k_star": 1.043765,
+  "k_star": null,
+  "k_star_positive_edge": 1.043765,
+  "k_star_suppressed": true,
+  "k_star_note": "多次变号，按方案规则不取 k*；pos_edge 只是排序侧驱动档的 z（单侧量），不是两侧交点",
   "at_k1": {
     "k_lo": 0.887179,
     "k_hi": 1.043765,
@@ -726,5 +729,7 @@
     "width": 0.156586,
     "share": 0.0418
   },
+  "conclusion_grade": "阈值依赖",
+  "conclusion": "阈值依赖：k=1 所在区间只占 4.2%（<20%），不作主结论，只报整条曲线",
   "uses_complete_sd": false
 }

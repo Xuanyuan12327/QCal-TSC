@@ -32,7 +32,7 @@ from model import FCN, fold_bn                                  # noqa: E402
 from quant import quantize_per_channel_torch                    # noqa: E402
 from train import _logits_of, _softmax, train_one               # noqa: E402
 from validity import (assess_width, boundary_curve, compare_boundaries,  # noqa: E402
-                      floor_sweep, width_boundary)
+                      floor_sweep, mirror_of_accuracy, width_boundary)
 
 WIDTHS = [32, 8, 6, 5, 4, 3, 2]          # 32 = FP32 基线
 OUT = ROOT / "results" / "slice"
@@ -176,6 +176,18 @@ def main() -> None:
         return (f"{bw['b_fail']}" if bw["b_fail"] is not None
                 else f"≤{bw['b_upper']}（删失）")
 
+    # ---- 判据切换：信号 5（ECE 是否只是 |ΔAcc| 的镜像）----
+    # **默认不启用**（温度缩放证明 3-bit 剔掉标量后仍有 +12.6pp），但两种约定
+    # 都算：因为「删一个点，结论换一种形态」本身就是这批数据能支撑的结论之一。
+    mirror = [mirror_of_accuracy(r["dcal"], r["d_acc_pp"]) for r in q]
+    bw_cal_m = width_boundary(bits=[r["bits"] for r in q],
+                              d_pp=[r["dcal"] for r in q],
+                              se_pp=[r["se_cal"] for r in q],
+                              measurable=[r["cal_ok"] and not mk
+                                          for r, mk in zip(q, mirror)],
+                              degenerate=[r["degenerate"] for r in q])
+    kcmp_m = compare_boundaries(bw_cal_m["per_width"], bw_rank["per_width"])
+
     # ---- k 扫描：方案 §1.4 明文规定「不报单一 Δb 点值作主结论」----
     # k=1.0 那一行只是一个采样点，不是结论。主结论的形态是整条 Δb(k) 曲线：
     # 在 k ∈ [0.25, 4.0] 上「排序先失效」占多少、反向占多少、删失占多少。
@@ -183,6 +195,15 @@ def main() -> None:
 
     print(f"\n[5/6] 边界（SESOI=max(2·sd, 2·SE, 0.2pp) 逐档；sd 层单 seed 缺失）")
     print(f"    k=1.0:  校准侧 b_cal = {_fmt(bw_cal)}   排序侧 b_rank = {_fmt(bw_rank)}")
+    print(f"    校准侧分辨率：SESOI 最窄 {min(r['sesoi_pp'] for r in bw_cal['per_width'] if r['measurable']):.2f}pp"
+          f"  vs FP32 ECE {rows[0]['ece']*100:.2f}pp"
+          f"  → {'地板比被测量还大，只能检出「大崩」' if min(r['sesoi_pp'] for r in bw_cal['per_width'] if r['measurable']) > rows[0]['ece']*100 else '地板小于被测量，可检出细位移'}")
+    hit = [r["bits"] for r, mk in zip(q, mirror) if mk]
+    print(f"\n    判据切换（信号 5：|DCal−|ΔAcc||≤2pp 且 |ΔAcc|≥10pp → 该档 ECE 视为镜像）")
+    print(f"    命中档：{hit if hit else '无'}")
+    print(f"    校准侧 b_cal：{_fmt(bw_cal)}（保留）  →  {_fmt(bw_cal_m)}（删失后）")
+    print(f"    Δb(k=1)：{kcmp['at_k1']['verdict'] if kcmp['at_k1'] else '—'}"
+          f"  →  {kcmp_m['at_k1']['verdict'] if kcmp_m['at_k1'] else '—'}")
     if bw_cal["fail_censored"] and bw_rank["fail_censored"]:
         print("    两侧均为右删失：「全程未越线」只等于「b_fail ≤ b_upper」，"
               "不是「确认安全」")
@@ -195,6 +216,9 @@ def main() -> None:
         db = ("—" if reg["db"] is None else f"{reg['db']:+d}")
         print(f"    [{reg['k_lo']:.3f},{reg['k_hi']:.3f}) {bc:>7} {br:>8} {db:>6}  "
               f"{reg['verdict']}（{reg['share']*100:.1f}%）")
+    print(f"    结论资格：{kcmp['conclusion_grade']} — {kcmp['conclusion']}")
+    if kcmp["k_star_suppressed"]:
+        print(f"    k_star：已抑制（{kcmp['k_star_note']}）")
     print(f"    汇总：Δb>0 占 {kcmp['share_positive']*100:.1f}%，Δb<0 占 "
           f"{kcmp['share_negative']*100:.1f}%，不可判占 "
           f"{kcmp['share_undecidable']*100:.1f}%，变号 {kcmp['sign_changes']} 次")
@@ -256,7 +280,17 @@ def main() -> None:
                                            "fail_censored", "measurable_bits")},
                                  "per_width": {"cal": bw_cal["per_width"],
                                                "rank": bw_rank["per_width"]},
-                                 "floor_sweep": fs},
+                                 "floor_sweep": fs,
+                                 "mirror_switch": {
+                                     "rule": {"gap_pp": 2.0, "min_dacc_pp": 10.0},
+                                     "hit_bits": hit,
+                                     "b_cal": bw_cal_m["b_fail"],
+                                     "b_cal_upper": bw_cal_m["b_upper"],
+                                     "conclusion_grade": kcmp_m["conclusion_grade"],
+                                     "conclusion": kcmp_m["conclusion"],
+                                     "at_k1": kcmp_m["at_k1"],
+                                     "share_positive": kcmp_m["share_positive"],
+                                     "regions": kcmp_m["regions"]}},
                     "t_order": tc, "rows": table}, ensure_ascii=False, indent=2),
         encoding="utf-8")
     if a.split == "test":
